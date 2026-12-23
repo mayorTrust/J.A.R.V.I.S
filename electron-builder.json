@@ -1,0 +1,32 @@
+{
+  "appId": "com.jarvis.companion",
+  "productName": "J.A.R.V.I.S.",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "desktop/**/*",
+    "backend/**/*",
+    "ai/**/*",
+    "voice/**/*",
+    "database/**/*",
+    "windows/**/*",
+    "server.js",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  }
+}

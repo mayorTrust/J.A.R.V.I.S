@@ -1,0 +1,6 @@
+{
+  "name": "J.A.R.V.I.S. — Personal AI Desktop Companion",
+  "description": "Just A Rather Very Intelligent System — a voice-first Windows desktop companion and AI command centre with permission-gated PC control, persistent memory, and real-time telemetry.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
