@@ -1,7 +1,7 @@
 const { Tray, Menu, nativeImage } = require('electron');
 const zlib = require('node:zlib');
 
-// Minimal procedural 16x16 RGBA PNG generator for a copper/charcoal JARVIS ring icon
+// Procedural 16x16 RGBA PNG for an Iron Man Arc-Reactor Cyan JARVIS ring icon
 function buildTrayIconPng() {
   const size = 16;
   const raw = Buffer.alloc(size * (1 + size * 4));
@@ -10,27 +10,27 @@ function buildTrayIconPng() {
 
   for (let y = 0; y < size; y++) {
     const rowStart = y * (1 + size * 4);
-    raw[rowStart] = 0; // filter none
+    raw[rowStart] = 0;
     for (let x = 0; x < size; x++) {
       const idx = rowStart + 1 + x * 4;
       const dist = Math.hypot(x - cx, y - cy);
       if (dist <= 6.8 && dist >= 4.2) {
-        // Warm copper ring #9F654F
-        raw[idx] = 0x9f;
-        raw[idx + 1] = 0x65;
-        raw[idx + 2] = 0x4f;
+        // Black Accent Ring #000000
+        raw[idx] = 0x00;
+        raw[idx + 1] = 0x00;
+        raw[idx + 2] = 0x00;
         raw[idx + 3] = 0xff;
-      } else if (dist <= 2.3) {
-        // Soft silver core #D6D6D6
-        raw[idx] = 0xd6;
-        raw[idx + 1] = 0xd6;
-        raw[idx + 2] = 0xd6;
+      } else if (dist <= 2.4) {
+        // Black Core Dot #000000
+        raw[idx] = 0x00;
+        raw[idx + 1] = 0x00;
+        raw[idx + 2] = 0x00;
         raw[idx + 3] = 0xff;
       } else if (dist < 4.2) {
-        // Deep charcoal fill #11100D
-        raw[idx] = 0x11;
-        raw[idx + 1] = 0x10;
-        raw[idx + 2] = 0x0d;
+        // White Base Field #FFFFFF
+        raw[idx] = 0xff;
+        raw[idx + 1] = 0xff;
+        raw[idx + 2] = 0xff;
         raw[idx + 3] = 0xff;
       } else {
         raw[idx + 3] = 0x00;
@@ -61,8 +61,8 @@ function buildTrayIconPng() {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   const idat = zlib.deflateSync(raw);
 
   return Buffer.concat([
@@ -76,12 +76,13 @@ function buildTrayIconPng() {
 function createJarvisTray({ onOpen, onToggleVoice, onNavigate, onQuit, getAutoLaunch, setAutoLaunch }) {
   const icon = nativeImage.createFromBuffer(buildTrayIconPng());
   const tray = new Tray(icon);
-  tray.setToolTip('J.A.R.V.I.S. — Personal AI Desktop Companion');
+  tray.setToolTip('J.A.R.V.I.S. MK-VII — Neural PC Companion');
 
   const rebuildMenu = () => {
     const menu = Menu.buildFromTemplate([
-      { label: 'Open Command Centre', click: onOpen },
-      { label: 'Toggle Voice Listening', click: onToggleVoice },
+      { label: 'Open Command HUD', click: onOpen },
+      { label: 'Summon Voice (Ctrl+Alt+J)', click: onToggleVoice },
+      { label: 'PC Cortex & Browser Hub', click: () => onNavigate('cortex') },
       { label: 'System Monitor', click: () => onNavigate('system') },
       { type: 'separator' },
       {
@@ -94,7 +95,7 @@ function createJarvisTray({ onOpen, onToggleVoice, onNavigate, onQuit, getAutoLa
         },
       },
       { type: 'separator' },
-      { label: 'Quit J.A.R.V.I.S.', click: onQuit },
+      { label: 'Shut Down J.A.R.V.I.S.', click: onQuit },
     ]);
     tray.setContextMenu(menu);
   };

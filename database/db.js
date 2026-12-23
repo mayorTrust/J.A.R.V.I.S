@@ -28,6 +28,7 @@ db.exec(`
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     tool_calls TEXT,
+    reasoning_trace TEXT,
     pending_action_id TEXT,
     status TEXT NOT NULL DEFAULT 'complete',
     created_at TEXT NOT NULL,
@@ -96,11 +97,57 @@ db.exec(`
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS pc_knowledge (
+    key TEXT PRIMARY KEY,
+    category TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS file_index (
+    path TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_lower TEXT NOT NULL,
+    ext TEXT NOT NULL,
+    dir TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    is_dir INTEGER NOT NULL DEFAULT 0,
+    modified_at TEXT,
+    indexed_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_file_index_name ON file_index(name_lower);
+  CREATE INDEX IF NOT EXISTS idx_file_index_ext ON file_index(ext);
+
+  CREATE TABLE IF NOT EXISTS mind_thoughts (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 3,
+    dismissed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
 `);
+
+// Safe migration for existing DBs that predate reasoning_trace column
+try {
+  const cols = db.prepare('PRAGMA table_info(messages)').all();
+  if (!cols.some((c) => c.name === 'reasoning_trace')) {
+    db.exec('ALTER TABLE messages ADD COLUMN reasoning_trace TEXT');
+  }
+} catch {
+  // ignore if already present
+}
 
 export const DEFAULT_SETTINGS = {
   voiceName: '',
   voiceEngine: 'hybrid',
+  ttsVoice: 'Charon',
+  sttEngine: 'auto',
+  sttLang: 'en-US',
+  micDeviceId: '',
   speechRate: 1.0,
   speechVolume: 0.95,
   wakeWordEnabled: true,
@@ -108,15 +155,22 @@ export const DEFAULT_SETTINGS = {
   continuousMode: false,
   startupGreetingEnabled: true,
   startupGreetingTemplate:
-    'Good {timeOfDay}, Sir. Welcome back. JARVIS is online. Your system is operational, and {connectivityStatus}. How may I assist you today?',
+    'Good {timeOfDay}, {userTitle}. All systems nominal. J.A.R.V.I.S. Mark VII neural core is online, and {connectivityStatus}. What are our objectives today?',
   autoLaunchOnBoot: false,
-  autonomyLevel: 'supervised',
+  autonomyLevel: 'proactive',
   autoApproveReversible: true,
   confirmSensitive: true,
   confirmDestructive: true,
   memoryRetention: true,
   userTitle: 'Sir',
   activeProjectPath: process.cwd(),
+  preferredBrowser: 'default',
+  searchEngine: 'google',
+  autonomousMindEnabled: true,
+  mindIntervalSeconds: 120,
+  fullPcAccessEnabled: true,
+  hudSoundEffects: true,
+  aiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
 };
 
 function seedDefaults() {
@@ -150,6 +204,17 @@ function seedDefaults() {
       30,
       'system_diagnostics',
       JSON.stringify({ thresholdCpu: 85, thresholdMemory: 88 }),
+      1,
+      now
+    );
+    insertAuto.run(
+      crypto.randomUUID(),
+      'PC Knowledge Matrix Refresh',
+      'Re-scans hardware profile, installed applications, and user file index so J.A.R.V.I.S. stays omniscient.',
+      'interval',
+      180,
+      'pc_knowledge_scan',
+      JSON.stringify({}),
       1,
       now
     );
@@ -272,27 +337,47 @@ export function getSessionMessages(sessionId, limit = 80) {
   return rows.map((r) => ({
     ...r,
     tool_calls: r.tool_calls ? JSON.parse(r.tool_calls) : null,
+    reasoning_trace: r.reasoning_trace ? JSON.parse(r.reasoning_trace) : null,
   }));
 }
 
-export function saveMessage({ sessionId, role, content, toolCalls = null, pendingActionId = null, status = 'complete' }) {
+export function saveMessage({
+  sessionId,
+  role,
+  content,
+  toolCalls = null,
+  reasoningTrace = null,
+  pendingActionId = null,
+  status = 'complete',
+}) {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, tool_calls, pending_action_id, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, content, tool_calls, reasoning_trace, pending_action_id, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     sessionId,
     role,
     content,
     toolCalls ? JSON.stringify(toolCalls) : null,
+    reasoningTrace ? JSON.stringify(reasoningTrace) : null,
     pendingActionId,
     status,
     now
   );
   db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
-  return { id, session_id: sessionId, role, content, tool_calls: toolCalls, pending_action_id: pendingActionId, status, created_at: now };
+  return {
+    id,
+    session_id: sessionId,
+    role,
+    content,
+    tool_calls: toolCalls,
+    reasoning_trace: reasoningTrace,
+    pending_action_id: pendingActionId,
+    status,
+    created_at: now,
+  };
 }
 
 export function listMemories({ category = '', search = '' } = {}) {
@@ -429,7 +514,7 @@ export function createPendingConfirmation({ sessionId, toolName, tier, summary, 
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO pending_confirmations (id, session_id, tool_name, tier, summary, args_json, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL)
+    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
   `).run(id, sessionId, toolName, tier, summary, JSON.stringify(args), now);
   return {
     id,
@@ -463,6 +548,132 @@ export function resolvePendingConfirmation(id, status) {
   const now = new Date().toISOString();
   db.prepare('UPDATE pending_confirmations SET status = ?, resolved_at = ? WHERE id = ?').run(status, now, id);
   return getPendingConfirmation(id);
+}
+
+// PC KNOWLEDGE STORE
+export function setPcKnowledge(key, category, value) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO pc_knowledge (key, category, value_json, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET category = excluded.category, value_json = excluded.value_json, updated_at = excluded.updated_at
+  `).run(key, category, JSON.stringify(value), now);
+}
+
+export function getPcKnowledge(key) {
+  const row = db.prepare('SELECT * FROM pc_knowledge WHERE key = ?').get(key);
+  if (!row) return null;
+  try {
+    return { ...row, value: JSON.parse(row.value_json) };
+  } catch {
+    return { ...row, value: null };
+  }
+}
+
+export function getAllPcKnowledge() {
+  const rows = db.prepare('SELECT * FROM pc_knowledge ORDER BY updated_at DESC').all();
+  const out = {};
+  for (const row of rows) {
+    try {
+      out[row.key] = { category: row.category, value: JSON.parse(row.value_json), updated_at: row.updated_at };
+    } catch {
+      out[row.key] = { category: row.category, value: null, updated_at: row.updated_at };
+    }
+  }
+  return out;
+}
+
+// FAST PC FILE INDEX
+export function replaceFileIndexBatch(entries) {
+  const now = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM file_index');
+    const stmt = db.prepare(`
+      INSERT OR REPLACE INTO file_index (path, name, name_lower, ext, dir, size, is_dir, modified_at, indexed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const e of entries) {
+      stmt.run(
+        e.path,
+        e.name,
+        e.name.toLowerCase(),
+        e.ext || '',
+        e.dir || '',
+        e.size || 0,
+        e.isDir ? 1 : 0,
+        e.modifiedAt || null,
+        now
+      );
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return entries.length;
+}
+
+export function queryIndexedFiles({ query = '', ext = '', limit = 50 } = {}) {
+  let sql = 'SELECT path, name, ext, dir, size, is_dir, modified_at FROM file_index WHERE 1=1';
+  const params = [];
+  if (query && query.trim()) {
+    const pattern = `%${query.trim().toLowerCase()}%`;
+    sql += ' AND (name_lower LIKE ? OR LOWER(path) LIKE ?)';
+    params.push(pattern, pattern);
+  }
+  if (ext && ext.trim()) {
+    const cleanExt = ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`;
+    sql += ' AND ext = ?';
+    params.push(cleanExt);
+  }
+  sql += ' ORDER BY is_dir DESC, modified_at DESC LIMIT ?';
+  params.push(Math.min(200, Math.max(1, Number(limit) || 50)));
+  return db.prepare(sql).all(...params);
+}
+
+export function getFileIndexStats() {
+  const total = db.prepare('SELECT COUNT(*) AS count FROM file_index').get().count;
+  const dirs = db.prepare('SELECT COUNT(*) AS count FROM file_index WHERE is_dir = 1').get().count;
+  const lastRow = db.prepare('SELECT MAX(indexed_at) AS last FROM file_index').get();
+  const topExts = db
+    .prepare("SELECT ext, COUNT(*) AS count FROM file_index WHERE is_dir = 0 AND ext != '' GROUP BY ext ORDER BY count DESC LIMIT 10")
+    .all();
+  return {
+    totalEntries: total,
+    filesCount: total - dirs,
+    directoriesCount: dirs,
+    lastIndexedAt: lastRow?.last || null,
+    topExtensions: topExts,
+  };
+}
+
+// AUTONOMOUS MIND THOUGHTS
+export function addMindThought({ kind = 'observation', title, content, priority = 3 }) {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO mind_thoughts (id, kind, title, content, priority, dismissed, created_at)
+    VALUES (?, ?, ?, ?, ?, 0, ?)
+  `).run(id, kind, title, content, Number(priority) || 3, now);
+  // Keep latest 100 thoughts
+  db.exec(`
+    DELETE FROM mind_thoughts WHERE id NOT IN (
+      SELECT id FROM mind_thoughts ORDER BY created_at DESC LIMIT 100
+    )
+  `);
+  return db.prepare('SELECT * FROM mind_thoughts WHERE id = ?').get(id);
+}
+
+export function listMindThoughts({ limit = 30, includeDismissed = false } = {}) {
+  const sql = includeDismissed
+    ? 'SELECT * FROM mind_thoughts ORDER BY created_at DESC LIMIT ?'
+    : 'SELECT * FROM mind_thoughts WHERE dismissed = 0 ORDER BY created_at DESC LIMIT ?';
+  return db.prepare(sql).all(Number(limit) || 30);
+}
+
+export function dismissMindThought(id) {
+  return db.prepare('UPDATE mind_thoughts SET dismissed = 1 WHERE id = ?').run(id).changes > 0;
 }
 
 export { db };

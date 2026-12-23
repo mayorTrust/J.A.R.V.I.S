@@ -1,12 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Maximize2, Minimize2, RotateCcw } from 'lucide-react';
 
-// Reusable math helpers outside render loop (zero GC)
 const _dummy = new THREE.Object3D();
-const _targetCamPos = new THREE.Vector3(0, 0.35, 4.9);
+const _targetCamPos = new THREE.Vector3(0, 0.4, 5.2);
+const _curColor = new THREE.Color(0x0a0a0a);
+const _targetColor = new THREE.Color(0x0a0a0a);
+const _curAccent = new THREE.Color(0x525252);
+const _targetAccent = new THREE.Color(0x525252);
+
+const STATE_PALETTES = {
+  idle: { primary: 0x0a0a0a, accent: 0x525252, spin: 0.42, label: 'STANDBY // NOMINAL' },
+  listening: { primary: 0x000000, accent: 0x262626, spin: 1.25, label: 'ACOUSTIC UPLINK // LISTENING' },
+  thinking: { primary: 0x000000, accent: 0x171717, spin: 2.35, label: 'NEURAL MATRIX // REASONING' },
+  processing: { primary: 0x000000, accent: 0x171717, spin: 2.35, label: 'NEURAL MATRIX // REASONING' },
+  acting: { primary: 0x000000, accent: 0x333333, spin: 1.85, label: 'EXECUTION BUS // ACTING' },
+  speaking: { primary: 0x111111, accent: 0x404040, spin: 1.05, label: 'VOCAL SYNTH // SPEAKING' },
+  offline: { primary: 0x8a8a8a, accent: 0xc4c4c4, spin: 0.14, label: 'LOCAL CORTEX // OFFLINE' },
+};
 
 function detectSoftwareWebGL() {
   try {
@@ -23,15 +35,16 @@ function detectSoftwareWebGL() {
   }
 }
 
-function createContactShadowTexture() {
+function createHaloTexture() {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 8, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.24)');
-  grad.addColorStop(0.45, 'rgba(0, 0, 0, 0.09)');
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.22)');
+  grad.addColorStop(0.32, 'rgba(0, 0, 0, 0.09)');
+  grad.addColorStop(0.65, 'rgba(0, 0, 0, 0.025)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -40,7 +53,14 @@ function createContactShadowTexture() {
   return tex;
 }
 
-export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnline = true }) {
+export function AiCoreVisualizer({
+  state = 'idle',
+  audioLevel = 0,
+  internetOnline = true,
+  liveTraceText = '',
+  cpuLoad = 0,
+  memLoad = 0,
+}) {
   const mountRef = useRef(null);
   const stateRef = useRef({ state, audioLevel, internetOnline });
   const resetCamRef = useRef(null);
@@ -48,6 +68,7 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
   const [webglFailed, setWebglFailed] = useState(false);
 
   const effectiveState = !internetOnline && state === 'idle' ? 'offline' : state;
+  const paletteInfo = STATE_PALETTES[effectiveState] || STATE_PALETTES.idle;
 
   useEffect(() => {
     stateRef.current = { state: effectiveState, audioLevel, internetOnline };
@@ -82,15 +103,13 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
     }
 
     const width = Math.max(container.clientWidth || 520, 280);
-    const height = Math.max(container.clientHeight || 300, 240);
+    const height = Math.max(container.clientHeight || 320, 260);
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.1;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setClearColor(0xffffff, 1);
 
     container.innerHTML = '';
@@ -102,184 +121,160 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0xffffff);
-    scene.fog = new THREE.Fog(0xffffff, 9, 22);
+    scene.fog = new THREE.FogExp2(0xffffff, 0.045);
 
-    camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 50);
+    camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 60);
     camera.position.copy(_targetCamPos);
 
-    // Studio Environment reflections (RoomEnvironment)
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmremGenerator.dispose();
+    // Crisp monochrome studio lighting for obsidian core highlights
+    const ambient = new THREE.AmbientLight(0xffffff, 1.4);
+    scene.add(ambient);
 
-    // 3-point gallery lighting rig
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xd4d4d4, 0.9);
-    scene.add(hemiLight);
-
-    const keyLight = new THREE.DirectionalLight(0xfffaf2, 2.2);
-    keyLight.position.set(4.5, 6, 5);
-    if (!isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 20;
-      keyLight.shadow.camera.left = -3.5;
-      keyLight.shadow.camera.right = 3.5;
-      keyLight.shadow.camera.top = 3.5;
-      keyLight.shadow.camera.bottom = -3.5;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.02;
-    }
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+    keyLight.position.set(4, 5, 5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xe5e5e5, 1.15);
-    rimLight.position.set(-5, 3, -4);
+    const rimLight = new THREE.DirectionalLight(0xe5e5e5, 1.4);
+    rimLight.position.set(-4, -3, -2);
     scene.add(rimLight);
 
-    // Orbit Controls
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enablePan = false;
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
     controls.minDistance = 3.2;
-    controls.maxDistance = 8.2;
-    controls.minPolarAngle = Math.PI * 0.18;
-    controls.maxPolarAngle = Math.PI * 0.82;
+    controls.maxDistance = 8.4;
+    controls.minPolarAngle = Math.PI * 0.16;
+    controls.maxPolarAngle = Math.PI * 0.84;
 
     let resettingCamera = false;
     controls.addEventListener('start', () => {
       resettingCamera = false;
     });
-
     resetCamRef.current = () => {
       resettingCamera = true;
     };
 
-    // Composite 3D J.A.R.V.I.S. Core Assembly (THREE.Group)
     const coreAssembly = new THREE.Group();
     scene.add(coreAssembly);
 
-    // 1. Inner Obsidian Resonator Sphere
-    const innerGeo = new THREE.IcosahedronGeometry(0.54, 2);
-    const innerMat = new THREE.MeshPhysicalMaterial({
+    // 1. Matte-Metallic Obsidian Heart
+    const heartGeo = new THREE.IcosahedronGeometry(0.46, 3);
+    const heartMat = new THREE.MeshStandardMaterial({
       color: 0x0a0a0a,
-      metalness: 0.92,
-      roughness: 0.14,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
+      emissive: 0x000000,
+      emissiveIntensity: 0.1,
+      metalness: 0.55,
+      roughness: 0.25,
     });
-    const innerCore = new THREE.Mesh(innerGeo, innerMat);
-    innerCore.castShadow = !isSoftwareGl;
-    coreAssembly.add(innerCore);
+    const heartMesh = new THREE.Mesh(heartGeo, heartMat);
+    coreAssembly.add(heartMesh);
 
-    // 2. Geodesic Wireframe Cage
-    const cageGeo = new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(0.66, 1));
-    const cageMat = new THREE.LineBasicMaterial({
+    // 2. Subtle Monochrome Ambient Aura Sprite
+    const haloTex = createHaloTexture();
+    const haloMat = new THREE.SpriteMaterial({
+      map: haloTex,
       color: 0x000000,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.55,
+      depthWrite: false,
     });
-    const cageLines = new THREE.LineSegments(cageGeo, cageMat);
-    coreAssembly.add(cageLines);
+    const haloSprite = new THREE.Sprite(haloMat);
+    haloSprite.scale.set(2.5, 2.5, 1);
+    coreAssembly.add(haloSprite);
 
-    // 3. Machined Equatorial Gimbal Collar (LatheGeometry)
-    const lathePts = [
-      new THREE.Vector2(0.72, -0.09),
-      new THREE.Vector2(0.84, -0.06),
-      new THREE.Vector2(0.84, 0.06),
-      new THREE.Vector2(0.72, 0.09),
+    // 3. Inner Geodesic Synaptic Cage
+    const innerCageGeo = new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(0.74, 2));
+    const innerCageMat = new THREE.LineBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const innerCage = new THREE.LineSegments(innerCageGeo, innerCageMat);
+    coreAssembly.add(innerCage);
+
+    // 4. Outer Octahedral Neural Lattice
+    const outerCageGeo = new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1.02, 1));
+    const outerCageMat = new THREE.LineBasicMaterial({
+      color: 0x525252,
+      transparent: true,
+      opacity: 0.32,
+    });
+    const outerCage = new THREE.LineSegments(outerCageGeo, outerCageMat);
+    coreAssembly.add(outerCage);
+
+    // 5. Segmented Precision Rings (3 tilted counter-rotating HUD rings)
+    const ringGroup1 = new THREE.Group();
+    const arcAngles1 = [
+      [0, Math.PI * 0.52],
+      [Math.PI * 0.68, Math.PI * 0.56],
+      [Math.PI * 1.4, Math.PI * 0.45],
     ];
-    const collarGeo = new THREE.LatheGeometry(lathePts, 48);
-    const collarMat = new THREE.MeshStandardMaterial({
-      color: 0x171717,
-      metalness: 0.78,
-      roughness: 0.44,
+    const ringMat1 = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
     });
-    const collarMesh = new THREE.Mesh(collarGeo, collarMat);
-    collarMesh.castShadow = !isSoftwareGl;
-    coreAssembly.add(collarMesh);
+    for (const [start, len] of arcAngles1) {
+      const geo = new THREE.RingGeometry(1.16, 1.23, 36, 1, start, len);
+      ringGroup1.add(new THREE.Mesh(geo, ringMat1));
+    }
+    ringGroup1.rotation.x = Math.PI * 0.28;
+    coreAssembly.add(ringGroup1);
 
-    // 4. Inner Satin Titanium Armillary Ring
-    const ring1Geo = new THREE.TorusGeometry(0.98, 0.032, 24, 96);
-    const ring1Mat = new THREE.MeshStandardMaterial({
-      color: 0xd4d4d4,
-      metalness: 0.86,
-      roughness: 0.22,
-    });
-    const ring1 = new THREE.Mesh(ring1Geo, ring1Mat);
-    ring1.rotation.x = Math.PI * 0.25;
-    ring1.castShadow = !isSoftwareGl;
-    coreAssembly.add(ring1);
-
-    // 5. Middle Matte Carbon Ring
-    const ring2Geo = new THREE.TorusGeometry(1.24, 0.042, 24, 112);
-    const ring2Mat = new THREE.MeshStandardMaterial({
-      color: 0x121212,
-      metalness: 0.18,
-      roughness: 0.74,
+    // 6. Precision Gyroscopic Torus Ring
+    const ring2Geo = new THREE.TorusGeometry(1.42, 0.018, 16, 112);
+    const ring2Mat = new THREE.MeshBasicMaterial({
+      color: 0x262626,
+      transparent: true,
+      opacity: 0.65,
     });
     const ring2 = new THREE.Mesh(ring2Geo, ring2Mat);
-    ring2.rotation.y = Math.PI * 0.35;
-    ring2.castShadow = !isSoftwareGl;
+    ring2.rotation.y = Math.PI * 0.34;
+    ring2.rotation.x = Math.PI * 0.14;
     coreAssembly.add(ring2);
 
-    // 6. Outer Mirror Obsidian Armillary Ring
-    const ring3Geo = new THREE.TorusGeometry(1.52, 0.026, 24, 128);
-    const ring3Mat = new THREE.MeshPhysicalMaterial({
-      color: 0x050505,
-      metalness: 0.95,
-      roughness: 0.1,
-      clearcoat: 0.9,
+    // 7. Outer Segmented Calibration Ring
+    const ringGroup3 = new THREE.Group();
+    const ringMat3 = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
     });
-    const ring3 = new THREE.Mesh(ring3Geo, ring3Mat);
-    ring3.rotation.x = -Math.PI * 0.18;
-    ring3.castShadow = !isSoftwareGl;
-    coreAssembly.add(ring3);
-
-    // 7. Helical Signal Conduit (TubeGeometry)
-    const curvePoints = [];
-    for (let i = 0; i <= 48; i++) {
-      const t = (i / 48) * Math.PI * 2;
-      const r = 1.08 + Math.sin(t * 3) * 0.16;
-      curvePoints.push(
-        new THREE.Vector3(Math.cos(t) * r, Math.sin(t * 2) * 0.28, Math.sin(t) * r)
-      );
+    for (let s = 0; s < 6; s++) {
+      const start = (s / 6) * Math.PI * 2;
+      const geo = new THREE.RingGeometry(1.62, 1.66, 20, 1, start, Math.PI * 0.22);
+      ringGroup3.add(new THREE.Mesh(geo, ringMat3));
     }
-    const conduitCurve = new THREE.CatmullRomCurve3(curvePoints, true);
-    const conduitGeo = new THREE.TubeGeometry(conduitCurve, 96, 0.014, 10, true);
-    const conduitMat = new THREE.MeshStandardMaterial({
-      color: 0x0a0a0a,
-      metalness: 0.85,
-      roughness: 0.24,
-    });
-    const conduitMesh = new THREE.Mesh(conduitGeo, conduitMat);
-    coreAssembly.add(conduitMesh);
+    ringGroup3.rotation.x = -Math.PI * 0.22;
+    coreAssembly.add(ringGroup3);
 
-    // 8. Radial Acoustic Telemetry Bars (InstancedMesh)
-    const pipCount = 40;
-    const pipGeo = new THREE.BoxGeometry(0.028, 0.14, 0.028);
-    const pipMat = new THREE.MeshStandardMaterial({
-      color: 0x0a0a0a,
-      metalness: 0.4,
-      roughness: 0.35,
+    // 8. 64 Radial Acoustic & Cognitive Equalizer Bars (InstancedMesh)
+    const pipCount = 64;
+    const pipGeo = new THREE.BoxGeometry(0.022, 0.16, 0.022);
+    const pipMat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.85,
     });
     const pipsMesh = new THREE.InstancedMesh(pipGeo, pipMat, pipCount);
     pipsMesh.frustumCulled = false;
     coreAssembly.add(pipsMesh);
 
     const updatePips = (elapsed, level, mode) => {
-      const radius = 1.66;
+      const radius = 1.82;
       for (let i = 0; i < pipCount; i++) {
         const angle = (i / pipCount) * Math.PI * 2;
         const wave =
           mode === 'listening' || mode === 'speaking'
-            ? Math.max(0.15, Math.abs(Math.sin(angle * 4 + elapsed * 7)) * (0.45 + level * 2.4))
-            : mode === 'processing'
-              ? 0.45 + 0.55 * Math.abs(Math.sin(angle * 2 - elapsed * 5))
+            ? Math.max(0.18, Math.abs(Math.sin(angle * 6 + elapsed * 8.5)) * (0.55 + level * 2.8))
+            : mode === 'thinking' || mode === 'processing' || mode === 'acting'
+              ? 0.4 + 0.95 * Math.abs(Math.sin(angle * 4 - elapsed * 6.5))
               : mode === 'offline'
-                ? 0.2
-                : 0.35 + 0.18 * Math.sin(angle * 3 + elapsed * 2);
+                ? 0.18
+                : 0.28 + 0.24 * Math.abs(Math.sin(angle * 3 + elapsed * 2.2));
 
         _dummy.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
         _dummy.rotation.set(0, -angle, 0);
@@ -292,53 +287,50 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
     updatePips(0, 0, 'idle');
     pipsMesh.computeBoundingSphere();
 
-    // 9. Optical Glass Containment Shell
-    const glassGeo = new THREE.SphereGeometry(0.88, 32, 32);
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      metalness: 0,
-      roughness: 0.05,
-      transmission: isSoftwareGl ? 0 : 0.88,
-      transparent: true,
-      opacity: isSoftwareGl ? 0.14 : 1,
-      ior: 1.48,
-      thickness: 0.4,
-      depthWrite: false,
-    });
-    const glassShell = new THREE.Mesh(glassGeo, glassMat);
-    glassShell.renderOrder = 2;
-    coreAssembly.add(glassShell);
-
-    // 10. Grounding Radial Contact Shadow on White Studio Floor
-    const shadowTex = createContactShadowTexture();
-    const shadowGeo = new THREE.PlaneGeometry(4.4, 4.4);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.85,
-    });
-    const shadowPlane = new THREE.Mesh(shadowGeo, shadowMat);
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = -1.95;
-    scene.add(shadowPlane);
-
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
+    // 9. Orbiting Neural Synapse Particles
+    const particleCount = isSoftwareGl ? 100 : 260;
+    const posArr = new Float32Array(particleCount * 3);
+    for (let i = 0; i < particleCount; i++) {
+      const r = 1.25 + Math.random() * 1.4;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      posArr[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      posArr[i * 3 + 1] = r * Math.cos(phi) * 0.72;
+      posArr[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
     }
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    const pMat = new THREE.PointsMaterial({
+      color: 0x262626,
+      size: 0.036,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    const particles = new THREE.Points(pGeo, pMat);
+    coreAssembly.add(particles);
 
-    // WebGL Context Loss Safety
+    // 10. Subtle Floor Calibration Grid Ring
+    const floorRingGeo = new THREE.RingGeometry(1.85, 1.88, 96);
+    const floorRingMat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+    });
+    const floorRing = new THREE.Mesh(floorRingGeo, floorRingMat);
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.y = -1.78;
+    scene.add(floorRing);
+
     const onContextLost = (e) => {
       e.preventDefault();
       setWebglFailed(true);
     };
-    const onContextRestored = () => {
-      setWebglFailed(false);
-    };
+    const onContextRestored = () => setWebglFailed(false);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
-    // ResizeObserver for crisp container tracking (including Expand toggle)
     const resizeObserver = new ResizeObserver(() => {
       if (!container || disposed) return;
       const w = Math.max(container.clientWidth, 240);
@@ -351,13 +343,13 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
 
     const clock = new THREE.Clock();
     let dampedLevel = 0;
-    let dampedSpin = 0.35;
+    let dampedSpin = 0.42;
     let dampedScale = 1;
 
     function afterDraw(cb) {
       const gl = renderer.getContext();
       if (!gl || typeof gl.fenceSync !== 'function') {
-        frameId = window.setTimeout(cb, 80);
+        frameId = window.setTimeout(cb, 75);
         return;
       }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -372,7 +364,7 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
           frameId = window.setTimeout(poll, 5);
         } else {
           gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          frameId = window.setTimeout(cb, 75);
         }
       };
       frameId = window.setTimeout(poll, 5);
@@ -383,50 +375,67 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
       const delta = Math.min(clock.getDelta(), 0.1);
       const elapsed = clock.getElapsedTime();
       const { state: mode, audioLevel: rawLevel } = stateRef.current;
+      const pal = STATE_PALETTES[mode] || STATE_PALETTES.idle;
 
-      const targetSpin =
-        mode === 'processing'
-          ? 2.2
-          : mode === 'listening'
-            ? 1.15
-            : mode === 'speaking'
-              ? 0.95
-              : mode === 'offline'
-                ? 0.12
-                : 0.38;
+      _targetColor.setHex(pal.primary);
+      _targetAccent.setHex(pal.accent);
+      const lerpAlpha = Math.min(1, delta * 5.5);
+      _curColor.lerp(_targetColor, lerpAlpha);
+      _curAccent.lerp(_targetAccent, lerpAlpha);
+
+      // Apply live monochrome color morphing across all core strata
+      heartMat.color.copy(_curColor);
+      haloMat.color.copy(_curColor);
+      innerCageMat.color.copy(_curColor);
+      outerCageMat.color.copy(_curAccent);
+      ringMat1.color.copy(_curColor);
+      ring2Mat.color.copy(_curAccent);
+      ringMat3.color.copy(_curColor);
+      pipMat.color.copy(_curColor);
+      pMat.color.copy(_curAccent);
+      floorRingMat.color.copy(_curColor);
 
       const targetScale =
         mode === 'listening' || mode === 'speaking'
-          ? 1 + Math.min(0.24, rawLevel * 0.28)
-          : mode === 'processing'
-            ? 1 + Math.sin(elapsed * 4.5) * 0.05
-            : 1 + Math.sin(elapsed * 1.6) * 0.025;
+          ? 1 + Math.min(0.28, rawLevel * 0.34)
+          : mode === 'thinking' || mode === 'processing'
+            ? 1 + Math.sin(elapsed * 5.2) * 0.07
+            : mode === 'acting'
+              ? 1 + Math.sin(elapsed * 6.5) * 0.06
+              : 1 + Math.sin(elapsed * 1.8) * 0.03;
 
       dampedLevel = THREE.MathUtils.damp(dampedLevel, rawLevel, 10, delta);
-      dampedSpin = THREE.MathUtils.damp(dampedSpin, targetSpin, 5, delta);
+      dampedSpin = THREE.MathUtils.damp(dampedSpin, pal.spin, 5, delta);
       dampedScale = THREE.MathUtils.damp(dampedScale, targetScale, 9, delta);
 
       if (!prefersReduced) {
-        coreAssembly.position.y = Math.sin(elapsed * 1.4) * 0.05;
-        innerCore.scale.setScalar(dampedScale);
-        innerCore.rotation.y += delta * dampedSpin * 0.65;
-        innerCore.rotation.x += delta * dampedSpin * 0.25;
+        coreAssembly.position.y = Math.sin(elapsed * 1.5) * 0.055;
+        heartMesh.scale.setScalar(dampedScale);
+        heartMesh.rotation.y += delta * dampedSpin * 0.85;
+        heartMesh.rotation.x += delta * dampedSpin * 0.32;
 
-        cageLines.rotation.y -= delta * dampedSpin * 0.45;
-        cageLines.rotation.z += delta * dampedSpin * 0.2;
+        const haloPulse = 2.35 + (dampedScale - 1) * 3.2;
+        haloSprite.scale.set(haloPulse, haloPulse, 1);
 
-        collarMesh.rotation.y += delta * dampedSpin * 0.35;
-        ring1.rotation.z += delta * dampedSpin * 0.7;
-        ring1.rotation.x = Math.PI * 0.25 + Math.sin(elapsed * 0.8) * 0.15;
+        innerCage.rotation.y -= delta * dampedSpin * 0.65;
+        innerCage.rotation.z += delta * dampedSpin * 0.28;
+
+        outerCage.rotation.y += delta * dampedSpin * 0.35;
+        outerCage.rotation.x -= delta * dampedSpin * 0.22;
+
+        ringGroup1.rotation.z += delta * dampedSpin * 0.85;
+        ringGroup1.rotation.y += delta * dampedSpin * 0.25;
 
         ring2.rotation.x -= delta * dampedSpin * 0.55;
-        ring2.rotation.y += delta * dampedSpin * 0.35;
+        ring2.rotation.y += delta * dampedSpin * 0.45;
 
-        ring3.rotation.y += delta * dampedSpin * 0.42;
-        ring3.rotation.z -= delta * dampedSpin * 0.22;
+        ringGroup3.rotation.z -= delta * dampedSpin * 0.48;
+        ringGroup3.rotation.y -= delta * dampedSpin * 0.18;
 
-        conduitMesh.rotation.y -= delta * dampedSpin * 0.5;
-        pipsMesh.rotation.y += delta * dampedSpin * 0.25;
+        particles.rotation.y += delta * dampedSpin * 0.22;
+        particles.rotation.x = Math.sin(elapsed * 0.3) * 0.12;
+
+        pipsMesh.rotation.y += delta * dampedSpin * 0.28;
         updatePips(elapsed, dampedLevel, mode);
       }
 
@@ -460,8 +469,7 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
-      envTex.dispose();
-      shadowTex.dispose();
+      haloTex.dispose();
       scene.traverse((obj) => {
         if (obj.geometry) obj.geometry.dispose();
         if (obj.material) {
@@ -473,54 +481,86 @@ export function AiCoreVisualizer({ state = 'idle', audioLevel = 0, internetOnlin
     };
   }, []);
 
-  const stateLabels = {
-    idle: 'Standby · Ready',
-    listening: 'Listening · Microphone Active',
-    processing: 'Reasoning · Evaluating Context',
-    speaking: 'Speaking · Voice Output Active',
-    offline: 'Offline · Local Utilities Operational',
-  };
+  const isElevated =
+    effectiveState === 'thinking' ||
+    effectiveState === 'processing' ||
+    effectiveState === 'acting' ||
+    effectiveState === 'listening';
 
   return (
     <div className="relative flex flex-col">
       <div
-        className={`relative w-full bg-white rounded-lg border border-black/10 overflow-hidden transition-all duration-200 ${
-          expanded ? 'h-[440px]' : 'h-[280px]'
-        }`}
+        className={`relative w-full bg-white rounded-lg border overflow-hidden transition-all duration-300 ${
+          isElevated
+            ? 'border-black shadow-[0_12px_30px_-14px_rgba(0,0,0,0.22)]'
+            : 'border-black/15 shadow-[0_8px_24px_-16px_rgba(0,0,0,0.14)]'
+        } ${expanded ? 'h-[450px]' : 'h-[290px]'}`}
       >
         {webglFailed ? (
           <div className="w-full h-full flex flex-col items-center justify-center bg-white text-center p-6">
-            <div className="w-24 h-24 rounded-full border-2 border-black flex items-center justify-center">
-              <div className="w-8 h-8 rounded-full bg-black" />
+            <div className="w-28 h-28 rounded-full border-2 border-black flex items-center justify-center">
+              <div className="w-12 h-12 rounded-full bg-black/10 border-2 border-black" />
             </div>
             <p className="mt-3 text-xs font-mono text-[#525252]">
-              3D WebGL viewport unavailable · 2D fallback active
+              ARCHITECTURAL 2D FALLBACK ACTIVE
             </p>
           </div>
         ) : (
           <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
         )}
 
-        {/* Compact Bottom Control Dock (no backdrop-blur over WebGL) */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-white/95 border border-black/15 text-[11px] font-mono text-[#0A0A0A]">
-          <span className="whitespace-nowrap">
-            {stateLabels[effectiveState] || stateLabels.idle}
+        {/* Top-Left HUD Designation Overlay */}
+        <div className="pointer-events-none absolute top-3 left-3.5 flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-2 h-2 rounded-full hud-pulse-dot ${
+                effectiveState === 'offline' ? 'bg-[#A3A3A3]' : 'bg-black'
+              }`}
+            />
+            <span className="font-hud text-[10px] tracking-[0.22em] text-black font-semibold">
+              J.A.R.V.I.S. // MK-VII CORE
+            </span>
+          </div>
+          <span className="font-mono text-[10px] tracking-wider text-[#525252]">
+            {paletteInfo.label}
           </span>
-          <span className="text-black/25" aria-hidden="true">|</span>
+        </div>
+
+        {/* Top-Right Telemetry Micro-Readout */}
+        <div className="pointer-events-none absolute top-3 right-3.5 text-right font-mono text-[10px] text-[#525252] space-y-0.5">
+          <div className="tabular-nums">CPU {cpuLoad || 0}% · MEM {memLoad || 0}%</div>
+          <div className="tabular-nums text-black font-semibold">
+            SYNAPSE {Math.round((0.32 + audioLevel * 0.68) * 100)}%
+          </div>
+        </div>
+
+        {/* Live Cognitive Thought Ticker when Thinking / Acting */}
+        {liveTraceText && (
+          <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 max-w-[90%] px-3 py-1 rounded bg-black text-white text-[11px] font-mono truncate shadow-md">
+            ▸ {liveTraceText}
+          </div>
+        )}
+
+        {/* Bottom Control Dock */}
+        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-white/95 border border-black/20 text-[10px] font-mono text-[#0A0A0A] shadow-sm">
+          <span className="whitespace-nowrap uppercase tracking-wider font-semibold text-black">
+            {effectiveState}
+          </span>
+          <span className="text-black/20" aria-hidden="true">|</span>
           <button
             type="button"
             onClick={() => resetCamRef.current?.()}
-            className="flex items-center gap-1 text-[#525252] hover:text-black whitespace-nowrap"
-            title="Reset 3D camera"
+            className="flex items-center gap-1 text-[#525252] hover:text-black whitespace-nowrap transition-colors"
+            title="Reset core camera"
           >
             <RotateCcw className="w-3 h-3" />
-            <span>Reset View</span>
+            <span>Reset</span>
           </button>
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            className="flex items-center gap-1 text-[#525252] hover:text-black whitespace-nowrap"
-            title={expanded ? 'Compact 3D viewport' : 'Expand 3D viewport'}
+            className="flex items-center gap-1 text-[#525252] hover:text-black whitespace-nowrap transition-colors"
+            title={expanded ? 'Compact core view' : 'Expand core view'}
           >
             {expanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
             <span>{expanded ? 'Compact' : 'Expand'}</span>

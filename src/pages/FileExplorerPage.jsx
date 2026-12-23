@@ -42,9 +42,9 @@ export function FileExplorerPage({ onSendToJarvis }) {
 
   const handleOpenItem = async (item) => {
     if (item.isDirectory) {
-      await loadDir(item.relativePath);
+      await loadDir(item.path || item.relativePath);
     } else {
-      const res = await api.readFile(item.relativePath);
+      const res = await api.readFile(item.path || item.relativePath);
       if (res.ok) {
         setSelectedFile(res.file);
         setEditContent(res.file.content);
@@ -62,18 +62,19 @@ export function FileExplorerPage({ onSendToJarvis }) {
       setSearchResults(null);
       return;
     }
-    const res = await api.searchFiles(searchQuery.trim(), currentPath);
+    const res = await api.searchFiles(searchQuery.trim(), listing?.currentPath || currentPath);
     if (res.ok) setSearchResults(res.results);
   };
 
   const handleCreateFolder = async () => {
     if (!newFolderName.trim()) return;
-    const target = currentPath === '.' ? newFolderName.trim() : `${currentPath}/${newFolderName.trim()}`;
+    const base = listing?.currentPath || currentPath;
+    const target = base === '.' ? newFolderName.trim() : `${base}/${newFolderName.trim()}`;
     const res = await api.createFolder(target);
     if (res.ok) {
       setNewFolderName('');
       setStatusMsg(`Created folder ${res.relativePath}`);
-      loadDir(currentPath);
+      loadDir(listing?.currentPath || currentPath);
     } else {
       setStatusMsg(res.error);
     }
@@ -81,12 +82,13 @@ export function FileExplorerPage({ onSendToJarvis }) {
 
   const handleCreateFile = async () => {
     if (!newFileName.trim()) return;
-    const target = currentPath === '.' ? newFileName.trim() : `${currentPath}/${newFileName.trim()}`;
+    const base = listing?.currentPath || currentPath;
+    const target = base === '.' ? newFileName.trim() : `${base}/${newFileName.trim()}`;
     const res = await api.writeFile(target, '');
     if (res.ok) {
       setNewFileName('');
       setStatusMsg(`Created file ${res.relativePath}`);
-      loadDir(currentPath);
+      loadDir(listing?.currentPath || currentPath);
     } else {
       setStatusMsg(res.error);
     }
@@ -94,7 +96,7 @@ export function FileExplorerPage({ onSendToJarvis }) {
 
   const handleSaveFile = async () => {
     if (!selectedFile) return;
-    const res = await api.writeFile(selectedFile.relativePath, editContent);
+    const res = await api.writeFile(selectedFile.path || selectedFile.relativePath, editContent);
     if (res.ok) {
       setIsEditing(false);
       setStatusMsg(`Saved ${selectedFile.relativePath}`);
@@ -106,13 +108,13 @@ export function FileExplorerPage({ onSendToJarvis }) {
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    const res = await api.deleteFile(deleteTarget.relativePath, true);
+    const res = await api.deleteFile(deleteTarget.path || deleteTarget.relativePath, true);
     if (res.ok) {
       setStatusMsg(`Deleted ${deleteTarget.relativePath}`);
-      if (selectedFile?.relativePath === deleteTarget.relativePath) {
+      if (selectedFile?.path === deleteTarget.path) {
         setSelectedFile(null);
       }
-      loadDir(currentPath);
+      loadDir(listing?.currentPath || currentPath);
     } else {
       setStatusMsg(res.error);
     }
@@ -125,9 +127,11 @@ export function FileExplorerPage({ onSendToJarvis }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-[#0A0A0A]">File Explorer</h1>
+          <h1 className="font-hud text-lg font-bold tracking-[0.18em] text-black uppercase">
+            File Explorer
+          </h1>
           <p className="text-xs font-mono text-[#525252] mt-1">
-            Workspace Root · /{currentPath === '.' ? '' : currentPath}
+            {listing?.currentPath || currentPath}
           </p>
         </div>
 
@@ -136,12 +140,12 @@ export function FileExplorerPage({ onSendToJarvis }) {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search files..."
-            className="bg-white border border-black/15 rounded-lg px-3 py-1.5 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+            placeholder="Search current tree..."
+            className="hud-input rounded-lg px-3 py-1.5 text-xs"
           />
           <button
             type="submit"
-            className="px-3 py-1.5 text-xs rounded-lg border border-black/15 bg-white text-[#0A0A0A] hover:bg-[#F7F7F7] flex items-center gap-1.5"
+            className="hud-btn-primary px-3 py-1.5 text-xs font-mono rounded-lg flex items-center gap-1.5"
           >
             <Search className="w-3.5 h-3.5" />
             <span>Search</span>
@@ -149,29 +153,50 @@ export function FileExplorerPage({ onSendToJarvis }) {
         </form>
       </div>
 
+      {/* Authorized Quick Roots Switcher */}
+      {listing?.allowedRoots?.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10px] font-mono uppercase text-[#737373]">Authorized Roots:</span>
+          {listing.allowedRoots.map((root) => (
+            <button
+              key={root}
+              type="button"
+              onClick={() => loadDir(root)}
+              className={`px-2.5 py-1 rounded text-[11px] font-mono border transition-colors ${
+                listing.currentPath === root
+                  ? 'border-black bg-black text-white'
+                  : 'border-black/15 bg-white text-[#404040] hover:border-black hover:text-black'
+              }`}
+            >
+              {root.split(/[\\/]/).filter(Boolean).pop() || root}
+            </button>
+          ))}
+        </div>
+      )}
+
       {statusMsg && (
-        <div className="px-4 py-2 rounded-lg border border-black/15 bg-[#F7F7F7] text-xs text-[#0A0A0A]">
-          {statusMsg}
+        <div className="px-4 py-2 rounded-lg border border-black/25 bg-[#FAFAFA] text-xs font-mono text-[#0A0A0A]">
+          ▸ {statusMsg}
         </div>
       )}
 
       {deleteTarget && (
-        <div className="p-4 rounded-xl border border-black bg-[#F7F7F7] flex flex-wrap items-center justify-between gap-4">
+        <div className="p-4 rounded-xl hud-panel hud-panel-amber flex flex-wrap items-center justify-between gap-4">
           <p className="text-xs text-[#0A0A0A]">
-            Confirm permanent deletion of <span className="font-mono font-semibold">{deleteTarget.relativePath}</span>?
+            Confirm permanent deletion of <span className="font-mono font-bold text-black">{deleteTarget.name}</span>?
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleConfirmDelete}
-              className="px-3.5 py-1.5 text-xs font-medium rounded-md bg-black text-white hover:bg-neutral-800"
+              className="px-3.5 py-1.5 text-xs font-mono uppercase rounded-md bg-[#DC2626] border border-[#DC2626] text-white hover:bg-[#B91C1C]"
             >
               Delete
             </button>
             <button
               type="button"
               onClick={() => setDeleteTarget(null)}
-              className="px-3.5 py-1.5 text-xs rounded-md border border-black/20 bg-white text-[#0A0A0A]"
+              className="hud-btn-ghost px-3.5 py-1.5 text-xs font-mono uppercase rounded-md"
             >
               Cancel
             </button>
@@ -181,15 +206,15 @@ export function FileExplorerPage({ onSendToJarvis }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Directory List */}
-        <div className="lg:col-span-5 border border-black/10 bg-white rounded-xl overflow-hidden flex flex-col">
-          <div className="p-3 border-b border-black/10 bg-[#F7F7F7] flex flex-wrap items-center gap-2">
+        <div className="lg:col-span-5 hud-panel rounded-xl overflow-hidden flex flex-col">
+          <div className="p-3 border-b border-black/10 bg-[#FAFAFA] flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={!listing?.parentPath}
               onClick={() => listing?.parentPath && loadDir(listing.parentPath)}
-              className="px-2.5 py-1.5 text-xs rounded-md border border-black/15 bg-white text-[#0A0A0A] disabled:opacity-35 flex items-center gap-1"
+              className="hud-btn-ghost px-2.5 py-1.5 text-xs font-mono rounded-md disabled:opacity-30 flex items-center gap-1"
             >
-              <ArrowUp className="w-3.5 h-3.5" />
+              <ArrowUp className="w-3.5 h-3.5 text-black" />
               <span>Up</span>
             </button>
             {searchResults && (
@@ -199,27 +224,26 @@ export function FileExplorerPage({ onSendToJarvis }) {
                   setSearchResults(null);
                   setSearchQuery('');
                 }}
-                className="px-2.5 py-1.5 text-xs rounded-md border border-black text-black bg-white"
+                className="px-2.5 py-1.5 text-xs font-mono rounded-md border border-black bg-black text-white"
               >
                 Clear Search
               </button>
             )}
           </div>
 
-          {/* Create Folder / File Bar */}
-          <div className="p-3 border-b border-black/10 space-y-2 bg-[#F7F7F7]">
+          <div className="p-3 border-b border-black/10 space-y-2 bg-[#F5F5F5]">
             <div className="flex gap-2">
               <input
                 type="text"
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 placeholder="New folder name..."
-                className="flex-1 bg-white border border-black/15 rounded-md px-2.5 py-1 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+                className="flex-1 hud-input rounded-md px-2.5 py-1 text-xs"
               />
               <button
                 type="button"
                 onClick={handleCreateFolder}
-                className="px-2.5 py-1 text-xs rounded-md border border-black/15 bg-white text-[#0A0A0A] hover:bg-[#EFEFEF] flex items-center gap-1"
+                className="hud-btn-ghost px-2.5 py-1 text-xs rounded-md flex items-center gap-1"
               >
                 <FolderPlus className="w-3.5 h-3.5 text-black" />
                 <span>Folder</span>
@@ -231,12 +255,12 @@ export function FileExplorerPage({ onSendToJarvis }) {
                 value={newFileName}
                 onChange={(e) => setNewFileName(e.target.value)}
                 placeholder="New file name (e.g. notes.md)..."
-                className="flex-1 bg-white border border-black/15 rounded-md px-2.5 py-1 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+                className="flex-1 hud-input rounded-md px-2.5 py-1 text-xs"
               />
               <button
                 type="button"
                 onClick={handleCreateFile}
-                className="px-2.5 py-1 text-xs rounded-md border border-black/15 bg-white text-[#0A0A0A] hover:bg-[#EFEFEF] flex items-center gap-1"
+                className="hud-btn-ghost px-2.5 py-1 text-xs rounded-md flex items-center gap-1"
               >
                 <FilePlus className="w-3.5 h-3.5 text-black" />
                 <span>File</span>
@@ -248,7 +272,7 @@ export function FileExplorerPage({ onSendToJarvis }) {
             {itemsToRender.map((item) => (
               <div
                 key={item.path}
-                className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-[#F7F7F7]"
+                className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-black/5"
               >
                 <button
                   type="button"
@@ -264,14 +288,14 @@ export function FileExplorerPage({ onSendToJarvis }) {
                 </button>
                 <div className="flex items-center gap-3 shrink-0">
                   {!item.isDirectory && (
-                    <span className="text-[11px] font-mono tabular-nums text-[#525252]">
+                    <span className="text-[11px] font-mono tabular-nums text-[#737373]">
                       {formatBytes(item.size)}
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={() => setDeleteTarget(item)}
-                    className="text-[#525252] hover:text-black"
+                    className="text-[#737373] hover:text-[#DC2626]"
                     title="Delete"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -280,19 +304,19 @@ export function FileExplorerPage({ onSendToJarvis }) {
               </div>
             ))}
             {itemsToRender.length === 0 && (
-              <p className="p-6 text-xs text-[#525252] text-center">No files found in this directory.</p>
+              <p className="p-6 text-xs font-mono text-[#737373] text-center">No files found.</p>
             )}
           </div>
         </div>
 
         {/* File Preview & Editor */}
-        <div className="lg:col-span-7 border border-black/10 bg-white rounded-xl overflow-hidden flex flex-col min-h-[420px]">
+        <div className="lg:col-span-7 hud-panel rounded-xl overflow-hidden flex flex-col min-h-[420px]">
           {selectedFile ? (
             <>
-              <div className="px-5 py-3.5 border-b border-black/10 bg-[#F7F7F7] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-mono text-[#0A0A0A]">{selectedFile.relativePath}</p>
-                  <p className="text-[11px] font-mono text-[#525252]">
+              <div className="px-5 py-3.5 border-b border-black/10 bg-[#FAFAFA] flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-mono font-semibold text-black truncate">{selectedFile.relativePath}</p>
+                  <p className="text-[11px] font-mono text-[#737373]">
                     {formatBytes(selectedFile.size)} · Modified {new Date(selectedFile.modifiedAt).toLocaleString()}
                   </p>
                 </div>
@@ -300,18 +324,18 @@ export function FileExplorerPage({ onSendToJarvis }) {
                   <button
                     type="button"
                     onClick={() =>
-                      onSendToJarvis(`Please summarize and inspect the file "${selectedFile.relativePath}".`)
+                      onSendToJarvis(`Please summarize and inspect the file "${selectedFile.path || selectedFile.relativePath}".`)
                     }
-                    className="px-3 py-1.5 text-xs rounded-md border border-black/15 bg-white text-[#0A0A0A] hover:bg-[#EFEFEF] flex items-center gap-1.5"
+                    className="hud-btn-ghost px-3 py-1.5 text-xs rounded-md flex items-center gap-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-black" />
-                    <span>Summarize</span>
+                    <span>Analyze</span>
                   </button>
                   {isEditing ? (
                     <button
                       type="button"
                       onClick={handleSaveFile}
-                      className="px-3 py-1.5 text-xs font-medium rounded-md bg-black text-white hover:bg-neutral-800 flex items-center gap-1.5"
+                      className="hud-btn-primary px-3 py-1.5 text-xs font-mono uppercase rounded-md flex items-center gap-1.5"
                     >
                       <Save className="w-3.5 h-3.5" />
                       <span>Save</span>
@@ -320,7 +344,7 @@ export function FileExplorerPage({ onSendToJarvis }) {
                     <button
                       type="button"
                       onClick={() => setIsEditing(true)}
-                      className="px-3 py-1.5 text-xs rounded-md border border-black/15 bg-white text-[#0A0A0A] hover:bg-[#EFEFEF]"
+                      className="hud-btn-ghost px-3 py-1.5 text-xs rounded-md"
                     >
                       Edit
                     </button>
@@ -331,18 +355,18 @@ export function FileExplorerPage({ onSendToJarvis }) {
                 <textarea
                   value={editContent}
                   onChange={(e) => setEditContent(e.target.value)}
-                  className="flex-1 w-full bg-white p-5 text-xs font-mono text-[#0A0A0A] focus:outline-none resize-none min-h-[420px]"
+                  className="flex-1 w-full bg-[#FAFAFA] p-5 text-xs font-mono text-[#0A0A0A] focus:outline-none resize-none min-h-[420px]"
                 />
               ) : (
-                <pre className="flex-1 p-5 text-xs font-mono text-[#0A0A0A] bg-white overflow-auto max-h-[520px] whitespace-pre-wrap">
+                <pre className="flex-1 p-5 text-xs font-mono text-[#171717] bg-[#FAFAFA] overflow-auto max-h-[520px] whitespace-pre-wrap">
                   {selectedFile.content}
                 </pre>
               )}
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center p-8 text-center">
-              <p className="text-xs text-[#525252]">
-                Select any text, code, or configuration file from the left panel to preview, edit, or summarize.
+              <p className="text-xs font-mono text-[#737373]">
+                Select any text, source code, or config file to inspect, edit, or analyze with J.A.R.V.I.S.
               </p>
             </div>
           )}

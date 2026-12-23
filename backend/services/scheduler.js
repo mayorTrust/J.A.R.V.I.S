@@ -7,6 +7,7 @@ import {
   getAllSettings,
 } from '../../database/db.js';
 import { getSystemTelemetry, runSafeDevCommand } from '../../windows/windowsAgent.js';
+import { scanPcKnowledge } from '../../windows/pcKnowledge.js';
 import { eventBus } from './eventBus.js';
 
 let intervalHandle = null;
@@ -29,6 +30,10 @@ export async function runAutomationById(automation) {
           message: `Sir, system telemetry reports CPU at ${telemetry.cpu.loadPercent}% and memory at ${telemetry.memory.usedPercent}%.`,
         });
       }
+    } else if (automation.action_type === 'pc_knowledge_scan') {
+      const scanRes = await scanPcKnowledge({ includeFiles: true });
+      const p = scanRes.profile;
+      resultSummary = `Indexed ${p.fileIndex?.filesCount || 0} files & ${p.installedApps?.length || 0} apps on ${p.hardware?.hostname || 'host'}.`;
     } else if (automation.action_type === 'workspace_check') {
       const gitRes = await runSafeDevCommand({ binary: 'git', args: ['status', '--short'], cwd: '.' });
       resultSummary = gitRes.ok
@@ -71,7 +76,6 @@ async function schedulerTick() {
   const settings = getAllSettings();
   if (settings.autonomyLevel === 'manual') return;
 
-  // Check due reminders
   const nowMs = Date.now();
   const reminders = listReminders();
   for (const rem of reminders) {
@@ -91,7 +95,6 @@ async function schedulerTick() {
     }
   }
 
-  // Check enabled interval automations
   const automations = listAutomations();
   for (const auto of automations) {
     if (!auto.enabled || auto.trigger_type !== 'interval') continue;

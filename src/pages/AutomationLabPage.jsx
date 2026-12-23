@@ -48,7 +48,7 @@ export function AutomationLabPage() {
   };
 
   const handleRunNow = async (auto) => {
-    setRunResult(`Running "${auto.name}"...`);
+    setRunResult(`Executing "${auto.name}"...`);
     const res = await api.runAutomation(auto.id);
     if (res.ok) {
       setRunResult(`${auto.name}: ${res.summary}`);
@@ -80,36 +80,39 @@ export function AutomationLabPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0A0A0A]">Automation Lab</h1>
+        <h1 className="font-hud text-lg font-bold tracking-[0.18em] text-black uppercase">
+          Automation Lab
+        </h1>
         <p className="text-xs text-[#525252] mt-1">
-          Configure supervised background routines, workspace checks, and scheduled reminders.
+          Configure autonomous background protocols, PC knowledge sweeps, and scheduled tactical reminders.
         </p>
       </div>
 
       {runResult && (
-        <div className="px-4 py-2.5 rounded-lg border border-black/20 bg-[#F7F7F7] text-xs text-[#0A0A0A] whitespace-pre-wrap">
-          {runResult}
+        <div className="px-4 py-2.5 rounded-lg border border-black/25 bg-[#FAFAFA] text-xs font-mono text-[#0A0A0A] whitespace-pre-wrap">
+          ▸ {runResult}
         </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Automations Column */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="border border-black/10 bg-[#F7F7F7] rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-[#0A0A0A]">Workflows & Routines</h2>
+          <div className="hud-panel rounded-xl p-5 space-y-4">
+            <h2 className="font-hud text-xs font-bold tracking-[0.16em] text-black uppercase">
+              Active Protocols &amp; Routines
+            </h2>
             <div className="divide-y divide-black/10">
               {automations.map((auto) => (
                 <div key={auto.id} className="py-3.5 flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex items-center gap-3">
-                      <span className="text-sm font-medium text-[#0A0A0A]">{auto.name}</span>
-                      <span className="text-[11px] font-mono text-[#525252]">
-                        {auto.trigger_type === 'interval' ? `Every ${auto.schedule_minutes}m` : 'Manual'}
+                      <span className="text-sm font-semibold text-black">{auto.name}</span>
+                      <span className="text-[10px] font-mono text-[#525252] uppercase">
+                        {auto.trigger_type === 'interval' ? `EVERY ${auto.schedule_minutes}M` : 'MANUAL'}
                       </span>
                     </div>
-                    <p className="text-xs text-[#525252]">{auto.description}</p>
+                    <p className="text-xs text-[#404040]">{auto.description}</p>
                     {auto.last_status && (
-                      <p className="text-[11px] font-mono text-[#525252] pt-1">
+                      <p className="text-[11px] font-mono text-[#737373] pt-1">
                         Last run: {auto.last_status}
                       </p>
                     )}
@@ -118,18 +121,18 @@ export function AutomationLabPage() {
                     <button
                       type="button"
                       onClick={() => handleToggleAutomation(auto)}
-                      className={`px-3 py-1.5 text-xs rounded-md border ${
+                      className={`px-3 py-1.5 text-[11px] font-mono uppercase rounded-md border transition-colors ${
                         auto.enabled
-                          ? 'border-black bg-white text-black font-medium'
-                          : 'border-black/15 bg-white text-[#525252]'
+                          ? 'border-black bg-black text-white'
+                          : 'border-black/15 bg-white text-[#737373] hover:border-black hover:text-black'
                       }`}
                     >
-                      {auto.enabled ? 'Enabled' : 'Paused'}
+                      {auto.enabled ? 'Active' : 'Paused'}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleRunNow(auto)}
-                      className="px-3 py-1.5 text-xs font-medium rounded-md bg-black text-white hover:bg-neutral-800 flex items-center gap-1"
+                      className="hud-btn-primary px-3 py-1.5 text-[11px] font-mono uppercase rounded-md flex items-center gap-1"
                     >
                       <Play className="w-3 h-3" />
                       <span>Run</span>
@@ -140,7 +143,7 @@ export function AutomationLabPage() {
                         await api.deleteAutomation(auto.id);
                         loadAll();
                       }}
-                      className="p-1.5 text-[#525252] hover:text-black"
+                      className="p-1.5 text-[#737373] hover:text-[#DC2626]"
                       title="Delete workflow"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -151,30 +154,32 @@ export function AutomationLabPage() {
             </div>
           </div>
 
-          {/* Create Workflow Form */}
-          <form onSubmit={handleCreateAutomation} className="border border-black/10 bg-[#F7F7F7] rounded-xl p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-[#0A0A0A]">Create Workflow</h3>
+          <form onSubmit={handleCreateAutomation} className="hud-panel rounded-xl p-5 space-y-3">
+            <h3 className="font-hud text-xs font-bold tracking-[0.16em] text-black uppercase">
+              Deploy New Protocol
+            </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Workflow name..."
-                className="bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+                placeholder="Protocol name..."
+                className="hud-input rounded-lg px-3 py-2 text-xs"
               />
               <select
                 value={actionType}
                 onChange={(e) => setActionType(e.target.value)}
-                className="bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A]"
+                className="hud-input rounded-lg px-3 py-2 text-xs"
               >
                 <option value="system_diagnostics">System Diagnostics Sweep</option>
+                <option value="pc_knowledge_scan">PC Knowledge Matrix Refresh</option>
                 <option value="workspace_check">Workspace Git Status Check</option>
                 <option value="daily_briefing">Daily Briefing Summary</option>
               </select>
               <select
                 value={triggerType}
                 onChange={(e) => setTriggerType(e.target.value)}
-                className="bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A]"
+                className="hud-input rounded-lg px-3 py-2 text-xs"
               >
                 <option value="interval">Interval Schedule</option>
                 <option value="manual">Manual Trigger Only</option>
@@ -187,7 +192,7 @@ export function AutomationLabPage() {
                   value={scheduleMinutes}
                   onChange={(e) => setScheduleMinutes(e.target.value)}
                   placeholder="Minutes"
-                  className="bg-white border border-black/15 rounded-lg px-3 py-2 text-xs font-mono text-[#0A0A0A]"
+                  className="hud-input rounded-lg px-3 py-2 text-xs font-mono"
                 />
               )}
             </div>
@@ -195,42 +200,43 @@ export function AutomationLabPage() {
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Description..."
-              className="w-full bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+              placeholder="Protocol description..."
+              className="w-full hud-input rounded-lg px-3 py-2 text-xs"
             />
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-black text-white hover:bg-neutral-800 flex items-center gap-1.5"
+              className="hud-btn-primary px-4 py-2 text-xs font-mono uppercase rounded-lg flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add Workflow</span>
+              <span>Add Protocol</span>
             </button>
           </form>
         </div>
 
-        {/* Reminders & Tasks Column */}
-        <div className="lg:col-span-5 space-y-5">
-          <div className="border border-black/10 bg-[#F7F7F7] rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-[#0A0A0A]">Tasks & Reminders</h2>
+        <div className="lg:col-span-5">
+          <div className="hud-panel rounded-xl p-5 space-y-4">
+            <h2 className="font-hud text-xs font-bold tracking-[0.16em] text-black uppercase">
+              Tasks &amp; Reminders
+            </h2>
 
             <form onSubmit={handleCreateReminder} className="space-y-2.5">
               <input
                 type="text"
                 value={reminderTitle}
                 onChange={(e) => setReminderTitle(e.target.value)}
-                placeholder="New reminder or task..."
-                className="w-full bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+                placeholder="New reminder or directive..."
+                className="w-full hud-input rounded-lg px-3 py-2 text-xs"
               />
               <div className="flex gap-2">
                 <input
                   type="datetime-local"
                   value={reminderDue}
                   onChange={(e) => setReminderDue(e.target.value)}
-                  className="flex-1 bg-white border border-black/15 rounded-lg px-3 py-1.5 text-xs font-mono text-[#0A0A0A]"
+                  className="flex-1 hud-input rounded-lg px-3 py-1.5 text-xs font-mono"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-medium rounded-lg bg-black text-white hover:bg-neutral-800 whitespace-nowrap"
+                  className="hud-btn-primary px-4 py-1.5 text-xs font-mono uppercase rounded-lg whitespace-nowrap"
                 >
                   Save
                 </button>
@@ -248,10 +254,14 @@ export function AutomationLabPage() {
                     {rem.status === 'completed' ? (
                       <CheckCircle2 className="w-4 h-4 text-black shrink-0 mt-0.5" />
                     ) : (
-                      <Circle className="w-4 h-4 text-[#525252] shrink-0 mt-0.5" />
+                      <Circle className="w-4 h-4 text-[#737373] shrink-0 mt-0.5" />
                     )}
                     <div className="min-w-0">
-                      <p className={`text-xs ${rem.status === 'completed' ? 'line-through text-[#737373]' : 'text-[#0A0A0A]'}`}>
+                      <p
+                        className={`text-xs ${
+                          rem.status === 'completed' ? 'line-through text-[#737373]' : 'text-[#0A0A0A]'
+                        }`}
+                      >
                         {rem.title}
                       </p>
                       {rem.due_at && (
@@ -265,14 +275,14 @@ export function AutomationLabPage() {
                       await api.deleteReminder(rem.id);
                       loadAll();
                     }}
-                    className="text-[#525252] hover:text-black"
+                    className="text-[#737373] hover:text-[#DC2626]"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ))}
               {reminders.length === 0 && (
-                <p className="py-6 text-xs text-[#525252] text-center">No reminders created yet.</p>
+                <p className="py-6 text-xs font-mono text-[#737373] text-center">No reminders queued.</p>
               )}
             </div>
           </div>

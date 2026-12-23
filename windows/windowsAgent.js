@@ -6,41 +6,68 @@ import dns from 'node:dns/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import si from 'systeminformation';
-import { logActivity } from '../database/db.js';
+import { logActivity, getAllSettings } from '../database/db.js';
 import { eventBus } from '../backend/services/eventBus.js';
 
 const execFileAsync = promisify(execFile);
 
 const WORKSPACE_ROOT = path.resolve(process.env.JARVIS_WORKSPACE_ROOT || process.cwd());
+const HOME_DIR = path.resolve(os.homedir());
 
-const ALLOWED_ROOTS = [WORKSPACE_ROOT];
-if (process.platform === 'win32') {
-  const home = path.resolve(os.homedir());
-  for (const folder of ['Desktop', 'Documents', 'Downloads', 'Projects']) {
-    const candidate = path.join(home, folder);
-    if (fsSync.existsSync(candidate)) {
-      ALLOWED_ROOTS.push(candidate);
-    }
-  }
-}
+const FORBIDDEN_ROOTS = [
+  'C:\\Windows',
+  'C:\\ProgramData',
+  '/etc',
+  '/boot',
+  '/sys',
+  '/proc',
+  '/dev',
+];
 
 export function getAllowedRoots() {
-  return ALLOWED_ROOTS;
+  const settings = getAllSettings();
+  const roots = new Set([WORKSPACE_ROOT]);
+  if (settings.fullPcAccessEnabled !== false) {
+    roots.add(HOME_DIR);
+    for (const folder of ['Desktop', 'Documents', 'Downloads', 'Projects', 'Pictures', 'Videos', 'Music']) {
+      const candidate = path.join(HOME_DIR, folder);
+      if (fsSync.existsSync(candidate)) roots.add(candidate);
+    }
+  } else if (process.platform === 'win32') {
+    for (const folder of ['Desktop', 'Documents', 'Downloads', 'Projects']) {
+      const candidate = path.join(HOME_DIR, folder);
+      if (fsSync.existsSync(candidate)) roots.add(candidate);
+    }
+  }
+  return [...roots];
 }
 
 export function resolveSafePath(inputPath = '.') {
   if (!inputPath || inputPath === '.') {
     return WORKSPACE_ROOT;
   }
-  const candidate = path.isAbsolute(inputPath)
-    ? path.resolve(inputPath)
-    : path.resolve(WORKSPACE_ROOT, inputPath);
+  const expanded = String(inputPath).startsWith('~')
+    ? path.join(HOME_DIR, String(inputPath).slice(1))
+    : String(inputPath);
 
-  const isInside = ALLOWED_ROOTS.some(
+  const candidate = path.isAbsolute(expanded)
+    ? path.resolve(expanded)
+    : path.resolve(WORKSPACE_ROOT, expanded);
+
+  const lowerCandidate = candidate.toLowerCase();
+  for (const forbidden of FORBIDDEN_ROOTS) {
+    const fLow = forbidden.toLowerCase();
+    if (lowerCandidate === fLow || lowerCandidate.startsWith(fLow + path.sep)) {
+      throw new Error(`Security boundary: protected OS path "${inputPath}" cannot be accessed directly.`);
+    }
+  }
+
+  const allowed = getAllowedRoots();
+  const isInside = allowed.some(
     (root) => candidate === root || candidate.startsWith(root + path.sep)
   );
   if (!isInside) {
-    throw new Error(`Access denied: path "${inputPath}" is outside authorized workspace directories.`);
+    throw new Error(`Access denied: path "${inputPath}" is outside authorized directories (${allowed.join(', ')}).`);
   }
   return candidate;
 }
@@ -132,7 +159,7 @@ export async function getSystemTelemetry() {
       running: processes.running || 0,
       top: (processes.list || [])
         .sort((a, b) => (b.cpu || 0) - (a.cpu || 0))
-        .slice(0, 25)
+        .slice(0, 30)
         .map((p) => ({
           pid: p.pid,
           name: p.name,
@@ -184,11 +211,15 @@ export async function listDirectory(dirPath = '.') {
     return a.name.localeCompare(b.name);
   });
 
+  const allowedRoots = getAllowedRoots();
+  const isRoot = allowedRoots.includes(safeDir);
+
   return {
     currentPath: safeDir,
-    relativePath: path.relative(WORKSPACE_ROOT, safeDir) || '.',
-    parentPath: safeDir === WORKSPACE_ROOT ? null : path.dirname(safeDir),
+    relativePath: safeDir.startsWith(WORKSPACE_ROOT) ? path.relative(WORKSPACE_ROOT, safeDir) || '.' : safeDir,
+    parentPath: isRoot ? null : path.dirname(safeDir),
     workspaceRoot: WORKSPACE_ROOT,
+    allowedRoots,
     items,
   };
 }
@@ -200,7 +231,7 @@ export async function searchFiles(query, baseDir = '.', maxResults = 60) {
 
   const results = [];
   async function walk(dir, depth = 0) {
-    if (depth > 5 || results.length >= maxResults) return;
+    if (depth > 6 || results.length >= maxResults) return;
     let entries = [];
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
@@ -221,7 +252,9 @@ export async function searchFiles(query, baseDir = '.', maxResults = 60) {
         results.push({
           name: entry.name,
           path: fullPath,
-          relativePath: path.relative(WORKSPACE_ROOT, fullPath),
+          relativePath: fullPath.startsWith(WORKSPACE_ROOT)
+            ? path.relative(WORKSPACE_ROOT, fullPath)
+            : fullPath,
           isDirectory: entry.isDirectory(),
           size,
         });
@@ -236,6 +269,67 @@ export async function searchFiles(query, baseDir = '.', maxResults = 60) {
   return results;
 }
 
+const TEXT_EXTENSIONS = new Set([
+  '.txt', '.md', '.js', '.jsx', '.ts', '.tsx', '.json', '.py', '.html', '.css',
+  '.scss', '.yml', '.yaml', '.toml', '.env', '.sh', '.ps1', '.bat', '.cjs', '.mjs',
+  '.sql', '.xml', '.csv', '.log', '.go', '.rs', '.java', '.c', '.cpp', '.h',
+]);
+
+export async function grepFileContents(query, baseDir = '.', maxMatches = 35) {
+  const safeDir = resolveSafePath(baseDir);
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return [];
+
+  const matches = [];
+  let scannedFiles = 0;
+
+  async function walk(dir, depth = 0) {
+    if (depth > 5 || matches.length >= maxMatches || scannedFiles > 600) return;
+    let entries = [];
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (matches.length >= maxMatches || scannedFiles > 600) break;
+      if (['node_modules', '.git', 'dist', 'build', '.cache'].includes(entry.name)) continue;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1);
+        continue;
+      }
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!TEXT_EXTENSIONS.has(ext)) continue;
+      try {
+        const s = await fs.stat(fullPath);
+        if (s.size > 256 * 1024) continue;
+        scannedFiles += 1;
+        const content = await fs.readFile(fullPath, 'utf8');
+        const lines = content.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].toLowerCase().includes(needle)) {
+            matches.push({
+              path: fullPath,
+              relativePath: fullPath.startsWith(WORKSPACE_ROOT)
+                ? path.relative(WORKSPACE_ROOT, fullPath)
+                : fullPath,
+              line: i + 1,
+              snippet: lines[i].trim().slice(0, 180),
+            });
+            if (matches.length >= maxMatches) break;
+          }
+        }
+      } catch {
+        // skip unreadable files
+      }
+    }
+  }
+
+  await walk(safeDir);
+  return matches;
+}
+
 export async function readFileContent(filePath) {
   const safePath = resolveSafePath(filePath);
   const stat = await fs.stat(safePath);
@@ -248,7 +342,9 @@ export async function readFileContent(filePath) {
   const content = await fs.readFile(safePath, 'utf8');
   return {
     path: safePath,
-    relativePath: path.relative(WORKSPACE_ROOT, safePath),
+    relativePath: safePath.startsWith(WORKSPACE_ROOT)
+      ? path.relative(WORKSPACE_ROOT, safePath)
+      : safePath,
     size: stat.size,
     modifiedAt: stat.mtime.toISOString(),
     content,
@@ -262,10 +358,10 @@ export async function createFolder(folderPath) {
     category: 'files',
     action: 'Created folder',
     tier: 'reversible',
-    target: path.relative(WORKSPACE_ROOT, safePath),
+    target: path.relative(WORKSPACE_ROOT, safePath) || safePath,
     status: 'completed',
   });
-  return { ok: true, path: safePath, relativePath: path.relative(WORKSPACE_ROOT, safePath) };
+  return { ok: true, path: safePath, relativePath: path.relative(WORKSPACE_ROOT, safePath) || safePath };
 }
 
 export async function writeFileContent(filePath, content) {
@@ -276,11 +372,11 @@ export async function writeFileContent(filePath, content) {
     category: 'files',
     action: 'Wrote file',
     tier: 'sensitive',
-    target: path.relative(WORKSPACE_ROOT, safePath),
+    target: path.relative(WORKSPACE_ROOT, safePath) || safePath,
     status: 'completed',
     details: `${Buffer.byteLength(String(content ?? ''), 'utf8')} bytes`,
   });
-  return { ok: true, path: safePath, relativePath: path.relative(WORKSPACE_ROOT, safePath) };
+  return { ok: true, path: safePath, relativePath: path.relative(WORKSPACE_ROOT, safePath) || safePath };
 }
 
 export async function moveOrRenamePath(sourcePath, destinationPath) {
@@ -304,8 +400,8 @@ export async function moveOrRenamePath(sourcePath, destinationPath) {
 
 export async function deletePath(targetPath) {
   const safePath = resolveSafePath(targetPath);
-  if (safePath === WORKSPACE_ROOT) {
-    throw new Error('Cannot delete the workspace root directory.');
+  if (safePath === WORKSPACE_ROOT || safePath === HOME_DIR) {
+    throw new Error('Cannot delete the workspace or home root directory.');
   }
   const stat = await fs.stat(safePath);
   if (stat.isDirectory()) {
@@ -317,54 +413,81 @@ export async function deletePath(targetPath) {
     category: 'files',
     action: 'Deleted path',
     tier: 'destructive',
-    target: path.relative(WORKSPACE_ROOT, safePath),
+    target: path.relative(WORKSPACE_ROOT, safePath) || safePath,
     status: 'completed',
   });
-  return { ok: true, deleted: path.relative(WORKSPACE_ROOT, safePath) };
+  return { ok: true, deleted: path.relative(WORKSPACE_ROOT, safePath) || safePath };
 }
 
 const APP_MAP = {
-  vscode: { win: 'code', linux: 'code' },
-  'vs code': { win: 'code', linux: 'code' },
-  code: { win: 'code', linux: 'code' },
-  terminal: { win: 'wt.exe', linux: 'x-terminal-emulator' },
-  powershell: { win: 'powershell.exe', linux: 'pwsh' },
-  chrome: { win: 'chrome', linux: 'google-chrome' },
-  edge: { win: 'msedge', linux: 'microsoft-edge' },
-  browser: { win: 'msedge', linux: 'xdg-open' },
-  explorer: { win: 'explorer.exe', linux: 'xdg-open' },
-  notepad: { win: 'notepad.exe', linux: 'nano' },
-  calculator: { win: 'calc.exe', linux: 'gnome-calculator' },
+  vscode: { win: 'code', linux: 'code', mac: 'Visual Studio Code' },
+  'vs code': { win: 'code', linux: 'code', mac: 'Visual Studio Code' },
+  code: { win: 'code', linux: 'code', mac: 'Visual Studio Code' },
+  terminal: { win: 'wt.exe', linux: 'x-terminal-emulator', mac: 'Terminal' },
+  powershell: { win: 'powershell.exe', linux: 'pwsh', mac: 'Terminal' },
+  cmd: { win: 'cmd.exe', linux: 'bash', mac: 'Terminal' },
+  chrome: { win: 'chrome', linux: 'google-chrome', mac: 'Google Chrome' },
+  edge: { win: 'msedge', linux: 'microsoft-edge', mac: 'Microsoft Edge' },
+  firefox: { win: 'firefox', linux: 'firefox', mac: 'Firefox' },
+  brave: { win: 'brave', linux: 'brave-browser', mac: 'Brave Browser' },
+  browser: { win: 'msedge', linux: 'xdg-open', mac: 'Safari' },
+  explorer: { win: 'explorer.exe', linux: 'xdg-open', mac: 'Finder' },
+  files: { win: 'explorer.exe', linux: 'xdg-open', mac: 'Finder' },
+  notepad: { win: 'notepad.exe', linux: 'gedit', mac: 'TextEdit' },
+  calculator: { win: 'calc.exe', linux: 'gnome-calculator', mac: 'Calculator' },
+  taskmgr: { win: 'taskmgr.exe', linux: 'gnome-system-monitor', mac: 'Activity Monitor' },
+  'task manager': { win: 'taskmgr.exe', linux: 'gnome-system-monitor', mac: 'Activity Monitor' },
+  settings: { win: 'ms-settings:', linux: 'gnome-control-center', mac: 'System Settings' },
+  paint: { win: 'mspaint.exe', linux: 'gimp', mac: 'Preview' },
+  spotify: { win: 'spotify', linux: 'spotify', mac: 'Spotify' },
+  discord: { win: 'discord', linux: 'discord', mac: 'Discord' },
+  slack: { win: 'slack', linux: 'slack', mac: 'Slack' },
+  word: { win: 'winword', linux: 'libreoffice', mac: 'Microsoft Word' },
+  excel: { win: 'excel', linux: 'libreoffice', mac: 'Microsoft Excel' },
+  steam: { win: 'steam', linux: 'steam', mac: 'Steam' },
 };
 
 export async function openApplication(appName, args = []) {
   const key = String(appName || '').trim().toLowerCase();
   const mapping = APP_MAP[key];
-  if (!mapping) {
-    return {
-      ok: false,
-      error: `Application "${appName}" is not in the authorized launcher allowlist (${Object.keys(APP_MAP).join(', ')}).`,
-    };
-  }
-
-  const executable = process.platform === 'win32' ? mapping.win : mapping.linux;
-  const safeArgs = Array.isArray(args) ? args.map(String).slice(0, 5) : [];
+  const safeArgs = Array.isArray(args) ? args.map(String).slice(0, 6) : [];
 
   try {
     if (process.platform === 'win32') {
-      const child = spawn(executable, safeArgs, { detached: true, stdio: 'ignore' });
+      const target = mapping ? mapping.win : String(appName).trim();
+      const child = spawn('cmd.exe', ['/c', 'start', '', target, ...safeArgs], {
+        detached: true,
+        stdio: 'ignore',
+      });
       child.unref();
       logActivity({
         category: 'system',
         action: `Launched ${appName}`,
         tier: 'reversible',
-        target: executable,
+        target,
         status: 'completed',
       });
-      return { ok: true, launched: executable, platform: 'win32' };
+      return { ok: true, launched: target, platform: 'win32' };
     }
 
-    // Check if binary exists on current Linux/container host
+    if (process.platform === 'darwin') {
+      const target = mapping ? mapping.mac : String(appName).trim();
+      const child = spawn('open', ['-a', target, ...safeArgs], { detached: true, stdio: 'ignore' });
+      child.unref();
+      logActivity({
+        category: 'system',
+        action: `Launched ${appName}`,
+        tier: 'reversible',
+        target,
+        status: 'completed',
+      });
+      return { ok: true, launched: target, platform: 'darwin' };
+    }
+
+    const executable = mapping ? mapping.linux : key.replace(/[^a-z0-9._-]/g, '');
+    if (!executable) {
+      return { ok: false, error: `Invalid application name "${appName}".` };
+    }
     await execFileAsync('which', [executable]);
     const child = spawn(executable, safeArgs, { detached: true, stdio: 'ignore' });
     child.unref();
@@ -377,23 +500,209 @@ export async function openApplication(appName, args = []) {
     });
     return { ok: true, launched: executable, platform: process.platform };
   } catch {
+    const target = mapping ? mapping[process.platform === 'win32' ? 'win' : 'linux'] : appName;
     logActivity({
       category: 'system',
       action: `Attempted to launch ${appName}`,
       tier: 'reversible',
-      target: executable,
+      target: String(target),
       status: 'error',
-      details: `Desktop binary "${executable}" is unavailable in this ${process.platform} runtime.`,
+      details: `Desktop binary "${target}" is unavailable in this ${process.platform} runtime.`,
     });
     return {
       ok: false,
       platform: process.platform,
-      error: `Desktop application "${executable}" is not installed in the current ${process.platform} environment. Native Windows launching works directly inside the Electron Windows app.`,
+      error: `Desktop application "${target}" is not installed in the current ${process.platform} environment. Native Windows launching works directly on your Windows PC.`,
     };
   }
 }
 
-const ALLOWED_DEV_BINARIES = new Set(['git', 'npm', 'node', 'npx', 'ls']);
+export async function listOpenWindows() {
+  try {
+    if (process.platform === 'win32') {
+      const ps = `Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object Id, ProcessName, MainWindowTitle | ConvertTo-Json -Compress`;
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+        timeout: 6000,
+      });
+      const parsed = JSON.parse(stdout || '[]');
+      const list = (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean).map((w) => ({
+        pid: w.Id,
+        processName: w.ProcessName,
+        title: w.MainWindowTitle,
+      }));
+      return { ok: true, windows: list, platform: 'win32' };
+    }
+
+    if (process.platform === 'linux') {
+      try {
+        const { stdout } = await execFileAsync('wmctrl', ['-lp'], { timeout: 3000 });
+        const windows = stdout
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => {
+            const parts = line.trim().split(/\s+/);
+            return {
+              id: parts[0],
+              pid: Number(parts[2]) || 0,
+              processName: parts[3] || 'window',
+              title: parts.slice(4).join(' '),
+            };
+          });
+        return { ok: true, windows, platform: 'linux' };
+      } catch {
+        return { ok: true, windows: [], platform: 'linux', note: 'No X11 desktop window manager active in this environment.' };
+      }
+    }
+
+    return { ok: true, windows: [], platform: process.platform };
+  } catch (err) {
+    return { ok: false, windows: [], error: err.message };
+  }
+}
+
+export async function focusOrCloseWindow(titleQuery, action = 'focus') {
+  const q = String(titleQuery || '').trim();
+  if (!q) return { ok: false, error: 'Window title or process name is required.' };
+
+  if (process.platform !== 'win32') {
+    return {
+      ok: false,
+      platform: process.platform,
+      error: `Window focus/close control requires Windows desktop (currently running on ${process.platform}).`,
+    };
+  }
+
+  const safeQ = q.replace(/['"`$]/g, '');
+  try {
+    if (action === 'close') {
+      const ps = `Get-Process | Where-Object { $_.MainWindowTitle -like '*${safeQ}*' -or $_.ProcessName -like '*${safeQ}*' } | ForEach-Object { $_.CloseMainWindow() }`;
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 6000 });
+    } else {
+      const ps = `
+        $wshell = New-Object -ComObject wscript.shell;
+        $proc = Get-Process | Where-Object { $_.MainWindowTitle -like '*${safeQ}*' -or $_.ProcessName -like '*${safeQ}*' } | Select-Object -First 1;
+        if ($proc) { $wshell.AppActivate($proc.Id) } else { exit 1 }
+      `;
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 6000 });
+    }
+    logActivity({
+      category: 'system',
+      action: `Window ${action}: "${safeQ}"`,
+      tier: action === 'close' ? 'sensitive' : 'reversible',
+      target: safeQ,
+      status: 'completed',
+    });
+    return { ok: true, action, target: safeQ };
+  } catch (err) {
+    return { ok: false, error: `Could not ${action} window matching "${safeQ}": ${err.message}` };
+  }
+}
+
+export async function readClipboard() {
+  try {
+    if (process.platform === 'win32') {
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard'], { timeout: 4000 });
+      return { ok: true, text: stdout.trimEnd(), platform: 'win32' };
+    }
+    if (process.platform === 'darwin') {
+      const { stdout } = await execFileAsync('pbpaste', [], { timeout: 4000 });
+      return { ok: true, text: stdout, platform: 'darwin' };
+    }
+    for (const [cmd, args] of [['xclip', ['-o', '-selection', 'clipboard']], ['xsel', ['--clipboard', '--output']], ['wl-paste', []]]) {
+      try {
+        const { stdout } = await execFileAsync(cmd, args, { timeout: 2500 });
+        return { ok: true, text: stdout, platform: 'linux' };
+      } catch {
+        // next
+      }
+    }
+    return { ok: false, text: '', error: 'Clipboard utility unavailable in this headless Linux session.' };
+  } catch (err) {
+    return { ok: false, text: '', error: err.message };
+  }
+}
+
+export async function writeClipboard(text) {
+  const payload = String(text ?? '');
+  try {
+    if (process.platform === 'win32') {
+      await new Promise((resolve, reject) => {
+        const child = spawn('clip.exe');
+        child.on('error', reject);
+        child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`clip exited ${code}`))));
+        child.stdin.write(payload);
+        child.stdin.end();
+      });
+      logActivity({ category: 'system', action: 'Updated system clipboard', tier: 'reversible', target: `${payload.length} chars`, status: 'completed' });
+      return { ok: true, length: payload.length };
+    }
+    if (process.platform === 'darwin') {
+      await new Promise((resolve, reject) => {
+        const child = spawn('pbcopy');
+        child.on('error', reject);
+        child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`pbcopy exited ${code}`))));
+        child.stdin.write(payload);
+        child.stdin.end();
+      });
+      return { ok: true, length: payload.length };
+    }
+    return { ok: false, error: 'System clipboard write requires Windows/macOS desktop or X11 clipboard utility.' };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+export async function captureScreenshot() {
+  const dir = path.resolve(process.cwd(), 'data', 'screenshots');
+  await fs.mkdir(dir, { recursive: true });
+  const filename = `jarvis-capture-${Date.now()}.png`;
+  const outPath = path.join(dir, filename);
+
+  try {
+    if (process.platform === 'win32') {
+      const ps = `
+        Add-Type -AssemblyName System.Windows.Forms,System.Drawing;
+        $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds;
+        $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height;
+        $graphics = [System.Drawing.Graphics]::FromImage($bmp);
+        $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size);
+        $bmp.Save('${outPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Png);
+        $graphics.Dispose(); $bmp.Dispose();
+      `;
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 8000 });
+      logActivity({ category: 'system', action: 'Captured desktop screenshot', tier: 'reversible', target: filename, status: 'completed' });
+      return { ok: true, path: outPath, filename };
+    }
+    return {
+      ok: false,
+      platform: process.platform,
+      error: `Desktop screen capture requires a graphical Windows desktop session (currently running on ${process.platform}).`,
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+export async function setScreenBrightness(level) {
+  const clamped = Math.max(5, Math.min(100, Math.round(Number(level) || 70)));
+  if (process.platform !== 'win32') {
+    return {
+      ok: false,
+      platform: process.platform,
+      error: `Display brightness control requires Windows WMI monitor APIs (currently running on ${process.platform}).`,
+    };
+  }
+  try {
+    const ps = `(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, ${clamped})`;
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 5000 });
+    logActivity({ category: 'system', action: `Set display brightness to ${clamped}%`, tier: 'reversible', target: 'Display', status: 'completed' });
+    return { ok: true, level: clamped };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+const ALLOWED_DEV_BINARIES = new Set(['git', 'npm', 'node', 'npx', 'ls', 'python3', 'python']);
 
 export async function runSafeDevCommand({ binary, args = [], cwd = '.' }) {
   const bin = String(binary || '').trim();
@@ -405,7 +714,6 @@ export async function runSafeDevCommand({ binary, args = [], cwd = '.' }) {
     ? args.map((a) => String(a)).filter((a) => !/[;&|`$<>]/.test(a))
     : [];
 
-  // Prevent destructive git/npm subcommands without explicit approval
   const safeCwd = resolveSafePath(cwd);
 
   try {
@@ -435,6 +743,57 @@ export async function runSafeDevCommand({ binary, args = [], cwd = '.' }) {
       details: output.slice(0, 400),
     });
     return { ok: false, command: `${bin} ${safeArgs.join(' ')}`, cwd: safeCwd, error: output };
+  }
+}
+
+const BLOCKED_SHELL_PATTERNS = [
+  /\brm\s+-rf\s+\/(\s|$)/i,
+  /\bformat\s+[a-z]:/i,
+  /\bdel\s+\/s\s+\/q\s+c:\\/i,
+  /\bmkfs\b/i,
+  /:\(\)\{\s*:\|:&\s*\};:/,
+];
+
+export async function runSystemCommand({ command, cwd = '.' }) {
+  const cmd = String(command || '').trim();
+  if (!cmd) throw new Error('Command cannot be empty.');
+  for (const pattern of BLOCKED_SHELL_PATTERNS) {
+    if (pattern.test(cmd)) {
+      throw new Error('Blocked catastrophic system command by J.A.R.V.I.S. safety protocol.');
+    }
+  }
+  const safeCwd = resolveSafePath(cwd);
+
+  try {
+    const isWin = process.platform === 'win32';
+    const bin = isWin ? 'powershell.exe' : '/bin/bash';
+    const args = isWin ? ['-NoProfile', '-NonInteractive', '-Command', cmd] : ['-lc', cmd];
+    const { stdout, stderr } = await execFileAsync(bin, args, {
+      cwd: safeCwd,
+      timeout: 25000,
+      maxBuffer: 1024 * 1024,
+    });
+    const output = [stdout, stderr].filter(Boolean).join('\n').trim();
+    logActivity({
+      category: 'system',
+      action: `Shell command: ${cmd.slice(0, 90)}`,
+      tier: 'sensitive',
+      target: safeCwd,
+      status: 'completed',
+      details: output.slice(0, 400),
+    });
+    return { ok: true, command: cmd, cwd: safeCwd, output: output.slice(0, 6000) };
+  } catch (err) {
+    const output = [err.stdout, err.stderr, err.message].filter(Boolean).join('\n').trim();
+    logActivity({
+      category: 'system',
+      action: `Shell command failed: ${cmd.slice(0, 90)}`,
+      tier: 'sensitive',
+      target: safeCwd,
+      status: 'error',
+      details: output.slice(0, 400),
+    });
+    return { ok: false, command: cmd, cwd: safeCwd, error: output.slice(0, 4000) };
   }
 }
 
@@ -499,7 +858,7 @@ export async function executePowerAction(action) {
   if (process.platform !== 'win32') {
     logActivity({
       category: 'system',
-      action: `Power action "${action}" skipped (non-Windows container)`,
+      action: `Power action "${action}" skipped (non-Windows host)`,
       tier: 'destructive',
       target: process.platform,
       status: 'blocked',
@@ -552,7 +911,6 @@ export async function inspectDevProjects() {
   const rootFiles = await fs.readdir(WORKSPACE_ROOT, { withFileTypes: true });
   const projects = [];
 
-  // Inspect root workspace
   const pkgPath = path.join(WORKSPACE_ROOT, 'package.json');
   if (fsSync.existsSync(pkgPath)) {
     try {
@@ -565,11 +923,10 @@ export async function inspectDevProjects() {
         dependenciesCount: Object.keys(pkg.dependencies || {}).length,
       });
     } catch {
-      // ignore invalid package.json
+      // ignore
     }
   }
 
-  // Inspect immediate subdirectories for additional projects
   for (const entry of rootFiles) {
     if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
     const subPkg = path.join(WORKSPACE_ROOT, entry.name, 'package.json');

@@ -21,13 +21,13 @@ async function bootBackendServer() {
 
 function createMainWindow(startHidden = false) {
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1024,
-    minHeight: 700,
+    width: 1480,
+    height: 940,
+    minWidth: 1080,
+    minHeight: 720,
     show: !startHidden,
     backgroundColor: '#FFFFFF',
-    title: 'J.A.R.V.I.S. — Personal AI Desktop Companion',
+    title: 'J.A.R.V.I.S. MK-VII — Neural PC Command HUD',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -97,6 +97,11 @@ app.whenReady().then(async () => {
     } else {
       showWindow();
     }
+  });
+
+  globalShortcut.register('CommandOrControl+Alt+J', () => {
+    showWindow();
+    mainWindow?.webContents.send('jarvis:toggle-voice');
   });
 });
 

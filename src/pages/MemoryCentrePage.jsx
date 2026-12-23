@@ -36,22 +36,25 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-[#0A0A0A]">Memory Centre</h1>
+        <h1 className="font-hud text-lg font-bold tracking-[0.18em] text-black uppercase">
+          Neural Memory Vault
+        </h1>
         <p className="text-xs text-[#525252] mt-1">
-          Inspect, curate, and remove long-term facts, preferences, and conversation sessions stored locally in SQLite.
+          Curate J.A.R.V.I.S.&apos;s persistent long-term knowledge, personal preferences, and archived command sessions.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Persistent Long-Term Memories */}
         <div className="lg:col-span-8 space-y-5">
-          <form onSubmit={handleAddMemory} className="border border-black/10 bg-[#F7F7F7] rounded-xl p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-[#0A0A0A]">Add Memory Record</h2>
+          <form onSubmit={handleAddMemory} className="hud-panel rounded-xl p-5 space-y-3">
+            <h2 className="font-hud text-xs font-bold tracking-[0.16em] text-black uppercase">
+              Commit Long-Term Memory
+            </h2>
             <div className="flex flex-wrap gap-3">
               <select
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value)}
-                className="bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A]"
+                className="hud-input rounded-lg px-3 py-2 text-xs"
               >
                 <option value="preference">Preference</option>
                 <option value="project">Project</option>
@@ -61,7 +64,7 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
               <select
                 value={newImportance}
                 onChange={(e) => setNewImportance(Number(e.target.value))}
-                className="bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A]"
+                className="hud-input rounded-lg px-3 py-2 text-xs"
               >
                 <option value={5}>Priority 5 (Critical)</option>
                 <option value={4}>Priority 4 (High)</option>
@@ -74,30 +77,30 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                 type="text"
                 value={newContent}
                 onChange={(e) => setNewContent(e.target.value)}
-                placeholder="Example: My primary workspace project is TIVORA in C:\Projects\TIVORA..."
-                className="flex-1 bg-white border border-black/15 rounded-lg px-3 py-2 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+                placeholder="Example: My primary browser is Chrome and my projects live in C:\Projects..."
+                className="flex-1 hud-input rounded-lg px-3 py-2 text-xs"
               />
               <button
                 type="submit"
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-black text-white hover:bg-neutral-800 flex items-center gap-1.5 whitespace-nowrap"
+                className="hud-btn-primary px-4 py-2 text-xs font-mono uppercase rounded-lg flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Save Memory</span>
+                <span>Store</span>
               </button>
             </div>
           </form>
 
-          <div className="border border-black/10 bg-[#F7F7F7] rounded-xl p-5 space-y-4">
+          <div className="hud-panel rounded-xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 p-1 bg-white border border-black/10 rounded-lg">
+              <div className="flex items-center gap-1 p-1 bg-[#FAFAFA] border border-black/12 rounded-lg">
                 {['', 'preference', 'project', 'workflow', 'personal'].map((cat) => (
                   <button
                     key={cat || 'all'}
                     type="button"
                     onClick={() => setCategoryFilter(cat)}
-                    className={`px-3 py-1 text-xs rounded-md transition-colors ${
+                    className={`px-3 py-1 text-xs font-mono rounded-md transition-colors ${
                       categoryFilter === cat
-                        ? 'bg-black text-white'
+                        ? 'bg-black text-white border border-black'
                         : 'text-[#525252] hover:text-black'
                     }`}
                   >
@@ -110,7 +113,7 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search memories..."
-                className="bg-white border border-black/15 rounded-lg px-3 py-1.5 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+                className="hud-input rounded-lg px-3 py-1.5 text-xs"
               />
             </div>
 
@@ -119,8 +122,8 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                 <div key={mem.id} className="py-3.5 flex items-start justify-between gap-4">
                   <div className="space-y-1">
                     <p className="text-sm text-[#0A0A0A]">{mem.content}</p>
-                    <p className="text-[11px] font-mono text-[#525252]">
-                      {mem.category} · priority {mem.importance} · updated {new Date(mem.updated_at).toLocaleDateString()}
+                    <p className="text-[11px] font-mono text-[#737373] uppercase">
+                      {mem.category} · P{mem.importance} · updated {new Date(mem.updated_at).toLocaleDateString()}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -130,7 +133,11 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                         await api.updateMemory(mem.id, { pinned: !mem.pinned });
                         loadMemories();
                       }}
-                      className={`p-1.5 rounded-md ${mem.pinned ? 'text-black bg-black/10' : 'text-[#525252] hover:text-black'}`}
+                      className={`p-1.5 rounded-md ${
+                        mem.pinned
+                          ? 'text-white bg-black border border-black'
+                          : 'text-[#737373] hover:text-black'
+                      }`}
                       title="Pin memory"
                     >
                       <Pin className="w-3.5 h-3.5" />
@@ -141,7 +148,7 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                         await api.deleteMemory(mem.id);
                         loadMemories();
                       }}
-                      className="p-1.5 text-[#525252] hover:text-black"
+                      className="p-1.5 text-[#737373] hover:text-[#DC2626]"
                       title="Delete memory"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -150,17 +157,18 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                 </div>
               ))}
               {memories.length === 0 && (
-                <p className="py-8 text-xs text-[#525252] text-center">
-                  No stored memories match this filter. Ask J.A.R.V.I.S. to remember preferences or add one above.
+                <p className="py-8 text-xs font-mono text-[#737373] text-center">
+                  No stored memories match this filter. Tell J.A.R.V.I.S. &ldquo;Remember that...&rdquo; or add one above.
                 </p>
               )}
             </div>
           </div>
         </div>
 
-        {/* Conversation Sessions */}
-        <div className="lg:col-span-4 border border-black/10 bg-[#F7F7F7] rounded-xl p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-[#0A0A0A]">Conversation Sessions</h2>
+        <div className="lg:col-span-4 hud-panel rounded-xl p-5 space-y-4">
+          <h2 className="font-hud text-xs font-bold tracking-[0.16em] text-black uppercase">
+            Command Sessions
+          </h2>
           <div className="divide-y divide-black/10">
             {sessions.map((sess) => (
               <div key={sess.id} className="py-3 flex items-center justify-between gap-2">
@@ -171,15 +179,26 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                 >
                   <MessageSquare
                     className={`w-4 h-4 shrink-0 ${
-                      sess.id === activeSessionId ? 'text-black' : 'text-[#737373]'
+                      sess.id === activeSessionId ? 'text-black' : 'text-[#A3A3A3]'
                     }`}
                   />
                   <div className="min-w-0">
-                    <p className={`text-xs truncate ${sess.id === activeSessionId ? 'font-semibold text-black' : 'font-medium text-[#0A0A0A]'}`}>
+                    <p
+                      className={`text-xs truncate ${
+                        sess.id === activeSessionId
+                          ? 'font-bold text-black'
+                          : 'font-medium text-[#262626]'
+                      }`}
+                    >
                       {sess.title}
                     </p>
-                    <p className="text-[11px] font-mono text-[#525252]">
-                      {new Date(sess.updated_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    <p className="text-[11px] font-mono text-[#737373]">
+                      {new Date(sess.updated_at).toLocaleString([], {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
                     </p>
                   </div>
                 </button>
@@ -187,7 +206,7 @@ export function MemoryCentrePage({ sessions, activeSessionId, onSelectSession, o
                   <button
                     type="button"
                     onClick={() => onDeleteSession(sess.id)}
-                    className="p-1 text-[#525252] hover:text-black"
+                    className="p-1 text-[#737373] hover:text-[#DC2626]"
                     title="Delete session"
                   >
                     <Trash2 className="w-3.5 h-3.5" />

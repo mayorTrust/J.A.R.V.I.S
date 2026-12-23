@@ -17,19 +17,28 @@ export function ActivityLogPage() {
     loadLogs();
   }, [tierFilter, categoryFilter, search]);
 
+  const tierStyle = (tier) => {
+    if (tier === 'destructive') return 'text-[#DC2626] font-semibold';
+    if (tier === 'sensitive') return 'text-black font-semibold';
+    if (tier === 'reversible') return 'text-[#262626]';
+    return 'text-[#737373]';
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-[#0A0A0A]">Activity Log</h1>
+          <h1 className="font-hud text-lg font-bold tracking-[0.18em] text-black uppercase">
+            Audit Ledger
+          </h1>
           <p className="text-xs text-[#525252] mt-1">
-            Auditable ledger of every tool invocation, permission decision, workflow execution, and system event.
+            Immutable tactical ledger of every PC control action, browser query, autonomous thought, and security decision.
           </p>
         </div>
         <button
           type="button"
           onClick={loadLogs}
-          className="px-4 py-2 text-xs font-medium rounded-lg border border-black/15 bg-white text-[#0A0A0A] hover:bg-[#F7F7F7] flex items-center gap-2"
+          className="hud-btn-primary px-4 py-2 text-xs font-mono uppercase rounded-lg flex items-center gap-2"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           <span>Refresh</span>
@@ -40,7 +49,7 @@ export function ActivityLogPage() {
         <select
           value={tierFilter}
           onChange={(e) => setTierFilter(e.target.value)}
-          className="bg-white border border-black/15 rounded-lg px-3 py-1.5 text-xs text-[#0A0A0A]"
+          className="hud-input rounded-lg px-3 py-1.5 text-xs"
         >
           <option value="">All Security Tiers</option>
           <option value="read_only">Read-Only</option>
@@ -52,10 +61,12 @@ export function ActivityLogPage() {
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="bg-white border border-black/15 rounded-lg px-3 py-1.5 text-xs text-[#0A0A0A]"
+          className="hud-input rounded-lg px-3 py-1.5 text-xs"
         >
           <option value="">All Categories</option>
           <option value="system">System</option>
+          <option value="browser">Browser &amp; Web</option>
+          <option value="mind">Autonomous Mind</option>
           <option value="files">Files</option>
           <option value="developer">Developer</option>
           <option value="security">Security</option>
@@ -69,14 +80,14 @@ export function ActivityLogPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter actions or targets..."
-          className="flex-1 min-w-[200px] bg-white border border-black/15 rounded-lg px-3 py-1.5 text-xs text-[#0A0A0A] placeholder:text-[#737373]"
+          className="flex-1 min-w-[200px] hud-input rounded-lg px-3 py-1.5 text-xs"
         />
       </div>
 
-      <div className="border border-black/10 bg-white rounded-xl overflow-hidden">
+      <div className="hud-panel rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-black/10 bg-[#F7F7F7] text-[#525252]">
+            <thead className="border-b border-black/10 bg-[#FAFAFA] text-[#525252] font-mono uppercase text-[10px]">
               <tr>
                 <th className="py-3 px-4 font-medium">Timestamp</th>
                 <th className="py-3 px-4 font-medium">Category</th>
@@ -88,8 +99,8 @@ export function ActivityLogPage() {
             </thead>
             <tbody className="divide-y divide-black/10">
               {logs.map((log) => (
-                <tr key={log.id} className="hover:bg-[#F7F7F7]">
-                  <td className="py-2.5 px-4 font-mono tabular-nums text-[#525252] whitespace-nowrap">
+                <tr key={log.id} className="hover:bg-black/5">
+                  <td className="py-2.5 px-4 font-mono tabular-nums text-[#737373] whitespace-nowrap">
                     {new Date(log.created_at).toLocaleString([], {
                       month: 'short',
                       day: 'numeric',
@@ -98,22 +109,28 @@ export function ActivityLogPage() {
                       second: '2-digit',
                     })}
                   </td>
-                  <td className="py-2.5 px-4 text-[#525252]">{log.category}</td>
+                  <td className="py-2.5 px-4 font-mono text-[#404040] uppercase text-[11px]">{log.category}</td>
                   <td className="py-2.5 px-4 text-[#0A0A0A]">
                     <div>{log.action}</div>
                     {log.details && (
-                      <div className="text-[11px] font-mono text-[#525252] mt-0.5 truncate max-w-md">
+                      <div className="text-[11px] font-mono text-[#737373] mt-0.5 truncate max-w-md">
                         {log.details}
                       </div>
                     )}
                   </td>
-                  <td className="py-2.5 px-4 font-mono text-[#525252] whitespace-nowrap">{log.tier}</td>
-                  <td className="py-2.5 px-4 font-mono text-[#525252] truncate max-w-[180px]">{log.target || '—'}</td>
+                  <td className={`py-2.5 px-4 font-mono whitespace-nowrap uppercase text-[11px] ${tierStyle(log.tier)}`}>
+                    {log.tier}
+                  </td>
+                  <td className="py-2.5 px-4 font-mono text-[#525252] truncate max-w-[180px]">
+                    {log.target || '—'}
+                  </td>
                   <td
-                    className={`py-2.5 px-4 font-mono text-right whitespace-nowrap ${
+                    className={`py-2.5 px-4 font-mono text-right whitespace-nowrap uppercase text-[11px] ${
                       log.status === 'error' || log.status === 'denied'
-                        ? 'text-black font-semibold underline'
-                        : 'text-[#0A0A0A]'
+                        ? 'text-[#DC2626] font-semibold'
+                        : log.status === 'pending_confirmation'
+                          ? 'text-[#525252] font-semibold'
+                          : 'text-black font-semibold'
                     }`}
                   >
                     {log.status}
@@ -122,7 +139,7 @@ export function ActivityLogPage() {
               ))}
               {logs.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-[#525252]">
+                  <td colSpan={6} className="py-8 text-center font-mono text-[#737373]">
                     No audit entries match the current filter.
                   </td>
                 </tr>

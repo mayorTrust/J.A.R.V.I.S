@@ -15,6 +15,66 @@ async function request(url, options = {}) {
 
 export const api = {
   getHealth: () => request('/api/health'),
+
+  // Core State Machine
+  getCoreState: () => request('/api/core/state'),
+  callCore: (source = 'ui') =>
+    request('/api/core/call', { method: 'POST', body: JSON.stringify({ source }) }),
+  interruptCore: (reason = 'user') =>
+    request('/api/core/interrupt', { method: 'POST', body: JSON.stringify({ reason }) }),
+  reportCoreState: (state, source = 'ui') =>
+    request('/api/core/report', { method: 'POST', body: JSON.stringify({ state, source }) }),
+
+  // PC Cortex & Knowledge Matrix
+  getPcProfile: () => request('/api/pc/profile'),
+  scanPcKnowledge: (includeFiles = true) =>
+    request('/api/pc/scan', { method: 'POST', body: JSON.stringify({ includeFiles }) }),
+  searchPcFiles: (q = '', ext = '', limit = 50) =>
+    request(
+      `/api/pc/files?q=${encodeURIComponent(q)}&ext=${encodeURIComponent(ext)}&limit=${limit}`
+    ),
+  grepPcFiles: (q, path = '.') =>
+    request(`/api/pc/grep?q=${encodeURIComponent(q)}&path=${encodeURIComponent(path)}`),
+  listWindows: () => request('/api/pc/windows'),
+  windowAction: (title, action = 'focus', confirmed = false) =>
+    request('/api/pc/windows/action', {
+      method: 'POST',
+      body: JSON.stringify({ title, action, confirmed }),
+    }),
+  readClipboard: () => request('/api/pc/clipboard'),
+  writeClipboard: (text) =>
+    request('/api/pc/clipboard', { method: 'POST', body: JSON.stringify({ text }) }),
+  captureScreenshot: () => request('/api/pc/screenshot', { method: 'POST' }),
+  setBrightness: (level) =>
+    request('/api/pc/brightness', { method: 'POST', body: JSON.stringify({ level }) }),
+  runSystemCommand: (command, cwd = '.', confirmed = false) =>
+    request('/api/pc/command', {
+      method: 'POST',
+      body: JSON.stringify({ command, cwd, confirmed }),
+    }),
+
+  // Browser & Live Web Intelligence
+  browserSearch: (query, { engine = 'google', browser = '', alsoResearch = true } = {}) =>
+    request('/api/browser/search', {
+      method: 'POST',
+      body: JSON.stringify({ query, engine, browser, alsoResearch }),
+    }),
+  openUrl: (url, browser = '') =>
+    request('/api/browser/open', { method: 'POST', body: JSON.stringify({ url, browser }) }),
+  webResearch: (query, maxResults = 6) =>
+    request('/api/browser/research', {
+      method: 'POST',
+      body: JSON.stringify({ query, maxResults }),
+    }),
+  fetchWebpage: (url) =>
+    request('/api/browser/fetch', { method: 'POST', body: JSON.stringify({ url }) }),
+
+  // Autonomous Mind
+  listThoughts: (limit = 25) => request(`/api/mind/thoughts?limit=${limit}`),
+  triggerReflection: () => request('/api/mind/reflect', { method: 'POST' }),
+  dismissThought: (id) => request(`/api/mind/thoughts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // System Telemetry & Control
   getTelemetry: () => request('/api/system/telemetry'),
   launchApp: (appName, args = []) =>
     request('/api/system/launch', { method: 'POST', body: JSON.stringify({ appName, args }) }),
@@ -33,6 +93,7 @@ export const api = {
   setStartup: (enabled) =>
     request('/api/system/startup', { method: 'POST', body: JSON.stringify({ enabled }) }),
 
+  // File Explorer
   listFiles: (path = '.') => request(`/api/files/list?path=${encodeURIComponent(path)}`),
   searchFiles: (q, path = '.') =>
     request(`/api/files/search?q=${encodeURIComponent(q)}&path=${encodeURIComponent(path)}`),
@@ -49,6 +110,7 @@ export const api = {
   deleteFile: (path, confirmed) =>
     request('/api/files/delete', { method: 'POST', body: JSON.stringify({ path, confirmed }) }),
 
+  // Development Studio
   listProjects: () => request('/api/dev/projects'),
   execDevCommand: (binary, args, cwd = '.', confirmed = false) =>
     request('/api/dev/exec', {
@@ -58,6 +120,7 @@ export const api = {
   diagnoseCode: (payload) =>
     request('/api/dev/diagnose', { method: 'POST', body: JSON.stringify(payload) }),
 
+  // Chat & Neural Brain
   listSessions: () => request('/api/chat/sessions'),
   createSession: (title) =>
     request('/api/chat/sessions', { method: 'POST', body: JSON.stringify({ title }) }),
@@ -74,6 +137,11 @@ export const api = {
 
   synthesizeTts: (text) =>
     request('/api/voice/tts', { method: 'POST', body: JSON.stringify({ text }) }),
+  transcribeStt: (audioBase64, mimeType = 'audio/webm', language = '') =>
+    request('/api/voice/stt', {
+      method: 'POST',
+      body: JSON.stringify({ audioBase64, mimeType, language }),
+    }),
 
   listMemories: (category = '', search = '') =>
     request(
@@ -96,8 +164,7 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  deleteReminder: (id) =>
-    request(`/api/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteReminder: (id) => request(`/api/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   listAutomations: () => request('/api/automations'),
   createAutomation: (payload) =>
@@ -109,8 +176,7 @@ export const api = {
     }),
   runAutomation: (id) =>
     request(`/api/automations/${encodeURIComponent(id)}/run`, { method: 'POST' }),
-  deleteAutomation: (id) =>
-    request(`/api/automations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteAutomation: (id) => request(`/api/automations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   getActivity: ({ limit = 120, category = '', tier = '', search = '' } = {}) =>
     request(

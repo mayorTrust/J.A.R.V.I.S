@@ -21,6 +21,8 @@ import {
   updateAutomation,
   deleteAutomation,
   listPendingConfirmations,
+  listMindThoughts,
+  dismissMindThought,
   db,
 } from '../../database/db.js';
 import {
@@ -28,23 +30,46 @@ import {
   checkInternetConnectivity,
   listDirectory,
   searchFiles,
+  grepFileContents,
   readFileContent,
   createFolder,
   writeFileContent,
   moveOrRenamePath,
   deletePath,
   openApplication,
+  listOpenWindows,
+  focusOrCloseWindow,
+  readClipboard,
+  writeClipboard,
+  captureScreenshot,
+  setScreenBrightness,
   runSafeDevCommand,
+  runSystemCommand,
   controlWindowsVolume,
   controlMediaPlayback,
   executePowerAction,
   terminateProcess,
   inspectDevProjects,
 } from '../../windows/windowsAgent.js';
+import {
+  getCachedPcProfile,
+  scanPcKnowledge,
+  searchPcFileIndex,
+} from '../../windows/pcKnowledge.js';
+import {
+  browserSearch,
+  openUrlInBrowser,
+  webResearch,
+  fetchWebpage,
+  SEARCH_ENGINES,
+} from '../../windows/browserAgent.js';
 import { getStartupStatus, setWindowsStartup } from '../../windows/startup.js';
 import { processJarvisMessage, resolveJarvisConfirmation } from '../../ai/jarvisEngine.js';
-import { getGeminiClient, hasGeminiKey } from '../../ai/geminiClient.js';
+import { getGeminiClient, hasGeminiKey, getActiveAiProvider, resolveGeminiModel } from '../../ai/geminiClient.js';
 import { synthesizeJarvisSpeech } from '../../voice/ttsService.js';
+import { transcribeAudioBuffer } from '../../voice/sttService.js';
+import { core } from '../../core/jarvisCore.js';
+import { runAutonomousReflection } from '../../core/mindLoop.js';
 import { eventBus } from '../services/eventBus.js';
 import { runAutomationById } from '../services/scheduler.js';
 
@@ -60,13 +85,13 @@ function computeTimeOfDay() {
 function renderGreeting(settings, internetOnline, aiReady) {
   const template =
     settings.startupGreetingTemplate ||
-    'Good {timeOfDay}, Sir. Welcome back. JARVIS is online. Your system is operational, and {connectivityStatus}. How may I assist you today?';
+    'Good {timeOfDay}, {userTitle}. All systems nominal. J.A.R.V.I.S. Mark VII neural core is online, and {connectivityStatus}. What are our objectives today?';
 
-  let connectivityStatus = 'internet connectivity has been established';
+  let connectivityStatus = 'global uplinks and neural cortex are fully operational';
   if (!internetOnline) {
-    connectivityStatus = 'internet connectivity is currently offline; local system tools remain available';
+    connectivityStatus = 'external uplinks are offline; local PC Cortex remains operational';
   } else if (!aiReady) {
-    connectivityStatus = 'local operations are ready, though cloud AI credentials are not yet configured';
+    connectivityStatus = 'local PC Cortex & browser controls are active; add a cloud key in .env for deep neural synthesis';
   }
 
   return template
@@ -79,19 +104,25 @@ apiRouter.get('/health', async (req, res) => {
   try {
     const settings = getAllSettings();
     const internet = await checkInternetConnectivity();
-    const aiConfigured = hasGeminiKey();
-    const aiReady = Boolean(aiConfigured && internet.online);
+    const activeProvider = getActiveAiProvider();
+    const aiConfigured = hasGeminiKey() || activeProvider.provider !== 'local-cognitive';
+    const aiReady = Boolean(aiConfigured && (internet.online || activeProvider.provider === 'ollama'));
     const startup = await getStartupStatus();
+    const pcProfile = getCachedPcProfile();
 
     res.json({
       ok: true,
-      service: 'J.A.R.V.I.S.',
+      service: 'J.A.R.V.I.S. MK-VII',
       platform: process.platform,
       isWindows: process.platform === 'win32',
       internetOnline: internet.online,
       aiConfigured,
       aiReady,
-      model: 'gemini-4-hydrogen',
+      provider: activeProvider.provider,
+      model: activeProvider.provider === 'gemini' ? resolveGeminiModel(settings.aiModel) : activeProvider.model,
+      core: core.getStatus(),
+      pcIndexedFiles: pcProfile.fileIndex?.filesCount || 0,
+      pcInstalledApps: pcProfile.installedApps?.length || 0,
       startup,
       greeting: renderGreeting(settings, internet.online, aiReady),
       timestamp: new Date().toISOString(),
@@ -101,11 +132,39 @@ apiRouter.get('/health', async (req, res) => {
   }
 });
 
+// CORE STATE MACHINE & INTERRUPT CONTROL
+apiRouter.get('/core/state', (req, res) => {
+  res.json({ ok: true, ...core.getStatus() });
+});
+
+apiRouter.post('/core/call', (req, res) => {
+  const source = String(req.body?.source || 'ui').slice(0, 40);
+  res.json({ ok: true, ...core.call(source) });
+});
+
+apiRouter.post('/core/interrupt', (req, res) => {
+  const reason = String(req.body?.reason || 'user').slice(0, 40);
+  res.json({ ok: true, ...core.interrupt(reason), status: core.getStatus() });
+});
+
+apiRouter.post('/core/report', (req, res) => {
+  try {
+    const state = String(req.body?.state || '');
+    const source = String(req.body?.source || 'client').slice(0, 40);
+    res.json({ ok: true, ...core.reportState(state, source) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// SERVER-SENT EVENTS LIVE TELEMETRY & COGNITIVE STREAM
 apiRouter.get('/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
+
+  res.write(`data: ${JSON.stringify({ type: 'core-state', payload: core.getStatus(), timestamp: new Date().toISOString() })}\n\n`);
 
   const onEvent = (evt) => {
     res.write(`data: ${JSON.stringify(evt)}\n\n`);
@@ -120,6 +179,161 @@ apiRouter.get('/events', (req, res) => {
     clearInterval(heartbeat);
     eventBus.off('jarvis-event', onEvent);
   });
+});
+
+// PC CORTEX — KNOWLEDGE MATRIX, WINDOWS, CLIPBOARD, SCREENSHOT, SHELL
+apiRouter.get('/pc/profile', (req, res) => {
+  res.json({ ok: true, profile: getCachedPcProfile() });
+});
+
+apiRouter.post('/pc/scan', async (req, res) => {
+  try {
+    const includeFiles = req.body?.includeFiles !== false;
+    const result = await scanPcKnowledge({ includeFiles });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+apiRouter.get('/pc/files', (req, res) => {
+  const q = String(req.query.q || '');
+  const ext = String(req.query.ext || '');
+  const limit = Number(req.query.limit || 50);
+  const results = searchPcFileIndex(q, { ext, limit });
+  res.json({ ok: true, results });
+});
+
+apiRouter.get('/pc/grep', async (req, res) => {
+  try {
+    const q = String(req.query.q || '');
+    const baseDir = String(req.query.path || '.');
+    const matches = await grepFileContents(q, baseDir);
+    res.json({ ok: true, matches });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+apiRouter.get('/pc/windows', async (req, res) => {
+  const result = await listOpenWindows();
+  res.json(result);
+});
+
+apiRouter.post('/pc/windows/action', async (req, res) => {
+  const { title, action = 'focus', confirmed } = req.body || {};
+  if (action === 'close' && confirmed !== true) {
+    return res.status(403).json({ ok: false, error: 'Explicit confirmation required to close windows.' });
+  }
+  const result = await focusOrCloseWindow(title, action);
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+apiRouter.get('/pc/clipboard', async (req, res) => {
+  const result = await readClipboard();
+  res.json(result);
+});
+
+apiRouter.post('/pc/clipboard', async (req, res) => {
+  const result = await writeClipboard(req.body?.text ?? '');
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+apiRouter.post('/pc/screenshot', async (req, res) => {
+  const result = await captureScreenshot();
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+apiRouter.post('/pc/brightness', async (req, res) => {
+  const result = await setScreenBrightness(req.body?.level);
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+apiRouter.post('/pc/command', async (req, res) => {
+  try {
+    const { command, cwd = '.', confirmed } = req.body || {};
+    if (confirmed !== true) {
+      return res.status(403).json({
+        ok: false,
+        requiresConfirmation: true,
+        error: 'Explicit confirmation required to execute system shell commands.',
+      });
+    }
+    const result = await runSystemCommand({ command, cwd });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// BROWSER & LIVE WEB INTELLIGENCE
+apiRouter.get('/browser/engines', (req, res) => {
+  res.json({
+    ok: true,
+    engines: Object.entries(SEARCH_ENGINES).map(([id, info]) => ({ id, name: info.name })),
+  });
+});
+
+apiRouter.post('/browser/search', async (req, res) => {
+  try {
+    const { query, engine = '', browser = '', alsoResearch = true } = req.body || {};
+    if (!query || !String(query).trim()) {
+      return res.status(400).json({ ok: false, error: 'query is required.' });
+    }
+    const result = await browserSearch(query, { engine, browser, alsoResearch });
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+apiRouter.post('/browser/open', async (req, res) => {
+  try {
+    const { url, browser = '' } = req.body || {};
+    if (!url) return res.status(400).json({ ok: false, error: 'url is required.' });
+    const result = await openUrlInBrowser(url, browser);
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+apiRouter.post('/browser/research', async (req, res) => {
+  try {
+    const { query, maxResults = 6 } = req.body || {};
+    const result = await webResearch(query, { maxResults });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+apiRouter.post('/browser/fetch', async (req, res) => {
+  try {
+    const result = await fetchWebpage(req.body?.url);
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// AUTONOMOUS MIND JOURNAL
+apiRouter.get('/mind/thoughts', (req, res) => {
+  const limit = Number(req.query.limit || 25);
+  res.json({ ok: true, thoughts: listMindThoughts({ limit }) });
+});
+
+apiRouter.post('/mind/reflect', async (req, res) => {
+  try {
+    const result = await runAutonomousReflection({ manual: true });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+apiRouter.delete('/mind/thoughts/:id', (req, res) => {
+  res.json({ ok: dismissMindThought(req.params.id) });
 });
 
 // SYSTEM MONITOR & CONTROL
@@ -330,9 +544,10 @@ apiRouter.post('/dev/diagnose', async (req, res) => {
         error: 'Gemini AI key is not configured for automated code diagnosis.',
       });
     }
-    const prompt = `Analyze the following code or error for Sir in clear, practical engineering terms as J.A.R.V.I.S.:\n\nQuestion: ${question || 'Diagnose and suggest fixes.'}\n\nError/Logs:\n${errorText || 'None'}\n\nCode:\n${String(code || '').slice(0, 8000)}`;
+    const settings = getAllSettings();
+    const prompt = `Analyze the following code or error for ${settings.userTitle || 'Sir'} in clear, practical engineering terms as J.A.R.V.I.S.:\n\nQuestion: ${question || 'Diagnose and suggest fixes.'}\n\nError/Logs:\n${errorText || 'None'}\n\nCode:\n${String(code || '').slice(0, 8000)}`;
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: resolveGeminiModel(settings.aiModel),
       contents: prompt,
     });
     logActivity({
@@ -348,7 +563,7 @@ apiRouter.post('/dev/diagnose', async (req, res) => {
   }
 });
 
-// CONVERSATION & AI BRAIN
+// CONVERSATION & AI BRAIN (via Single-Authority JarvisCore)
 apiRouter.get('/chat/sessions', (req, res) => {
   const sessions = listSessions();
   res.json({ ok: true, sessions });
@@ -374,7 +589,10 @@ apiRouter.delete('/chat/sessions/:id', (req, res) => {
 apiRouter.post('/chat/send', async (req, res) => {
   try {
     const { sessionId, message } = req.body || {};
-    const result = await processJarvisMessage({ sessionId, message });
+    const label = String(message || '').trim().slice(0, 60) || 'Directive';
+    const result = await core.run(label, ({ signal, setPhase, trace }) =>
+      processJarvisMessage({ sessionId, message, signal, setPhase, trace })
+    );
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
@@ -394,13 +612,23 @@ apiRouter.post('/chat/confirm', async (req, res) => {
   }
 });
 
-// VOICE TTS
+// VOICE TTS & NEURAL STT
 apiRouter.post('/voice/tts', async (req, res) => {
   try {
     const result = await synthesizeJarvisSpeech(req.body?.text);
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ ok: false, fallbackToBrowser: true, error: err.message });
+  }
+});
+
+apiRouter.post('/voice/stt', async (req, res) => {
+  try {
+    const { audioBase64, mimeType, language } = req.body || {};
+    const result = await transcribeAudioBuffer({ audioBase64, mimeType, language });
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
